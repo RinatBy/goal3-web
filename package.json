@@ -1,0 +1,14 @@
+{
+  "name": "goal3-web",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Goal 3 browser guests with a local Windows Mednafen host",
+  "scripts": {
+    "start": "node server.js",
+    "host": "node host-agent.js",
+    "test": "node test/relay.test.js",
+    "check": "node --check server.js && node --check host-agent.js && node --check public/client.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": { "ws": "8.22.0" }
+}
