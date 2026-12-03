@@ -1,0 +1,30 @@
+name: Check cloud host environment
+on:
+  push:
+    branches: [cloud-host]
+    paths:
+      - 'cloud/**'
+      - '.github/workflows/cloud-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wine-display-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile cloud/probe.py cloud/preflight.py
+      - run: docker build -t goal3-cloud-probe ./cloud
+      - name: Probe isolated Windows window and input
+        run: |
+          mkdir -p output
+          chmod 777 output
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 1g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m --mount type=bind,src="$PWD/output",dst=/output goal3-cloud-probe
+      - name: Keep synthetic probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-cloud-probe
+          path: output/
+          retention-days: 7
