@@ -70,7 +70,7 @@ async function handle(message) {
   else if (message.type === 'error') { status(message.message); $('homeError').textContent=message.message; }
   else if (message.type === 'peer-joined' && role === 'host') { knownPlayers.set(message.id,message); if (shareStream) await makePeer(message.id); }
   else if (message.type === 'signal') await handleSignal(message);
-  else if (message.type === 'started') { started=true; status('Управление включено. Ведущий: вернитесь в окно Mednafen.'); }
+  else if (message.type === 'started') { started=true; status('Управление включено.'); }
   else if (message.type === 'stopped') { started=false;clearInputs();status('Управление выключено. Вход в комнату открыт.'); }
   else if (message.type === 'host-left') { cleanup();status('Ведущий вышел. Комната закрыта.'); }
 }
@@ -114,7 +114,7 @@ async function handleSignal(message) {
 }
 for (let slot=2;slot<=config.maxPlayers;slot++) { const option=document.createElement('option');option.value=slot;option.textContent=`Место ${slot}`;$('slot').append(option); }
 $('create').onclick=async()=>{
-  if(!localHost){$('homeError').textContent='Ведущий запускает START_LOCAL.bat на своём компьютере и создаёт комнату на открывшейся местной странице.';return;}
+  if(!localHost){$('homeError').textContent='Создание комнаты доступно на странице ведущего.';return;}
   try{role='host';await connect();send({type:'create'});}catch(error){$('homeError').textContent=error.message;}
 };
 $('join').onclick=async()=>{try{role='player';await connect();send({type:'join',code:$('code').value.toUpperCase().trim(),name:$('name').value||'Игрок',slot:Number($('slot').value)});}catch(error){$('homeError').textContent=error.message;}};
@@ -127,7 +127,7 @@ $('share').onclick=async()=>{
     $('screen').srcObject=shareStream;$('screen').muted=true;$('screen').classList.remove('hidden');
     shareStream.getVideoTracks()[0].addEventListener('ended',()=>{if(shareStream!==currentStream)return;for(const id of pcs.keys())closePeer(id);shareStream=null;send({type:'host-stop'});status('Трансляция остановлена');});
     for(const id of knownPlayers.keys())await makePeer(id);
-    status('Трансляция включена. Разрешите управление и вернитесь в Mednafen.');
+    status('Трансляция включена.');
   }catch(error){status('Не удалось включить трансляцию: '+error.message);}
 };
 $('start').onclick=()=>send({type:'host-start'});

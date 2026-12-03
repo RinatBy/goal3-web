@@ -6,19 +6,18 @@
 <link rel="stylesheet" href="./style.css"><link rel="stylesheet" href="./extras.css">
 </head>
 <body><main>
-<header><div class="ball" aria-hidden="true">⚽</div><div><h1>GOAL 3 ONLINE</h1><p>Футбол с друзьями · браузерный тест</p></div></header>
+<header><div class="ball" aria-hidden="true">⚽</div><div><h1>GOAL 3 ONLINE</h1><p>Футбол с друзьями</p></div></header>
 <section id="home" class="panel">
 <h2>Присоединиться к матчу</h2>
 <div class="join"><input id="code" placeholder="Код комнаты" maxlength="12" autocomplete="off" aria-label="Код комнаты"><input id="name" placeholder="Ваше имя" maxlength="20" autocomplete="nickname" aria-label="Ваше имя"><select id="slot" aria-label="Игровое место"><option value="0">Любое свободное место</option></select><button id="join">Войти</button></div>
 <p id="homeError" class="error" role="alert"></p>
-<details><summary>Я ведущий</summary><p class="hint">Запустите START_LOCAL.bat из подготовленной папки на Windows. На открывшейся местной странице создайте комнату, поделитесь окном Mednafen и отправьте друзьям ссылку.</p><button id="create" class="secondary">Создать комнату</button></details>
-<p class="hint">До 12 мест: ведущий и 11 гостей. Места 7–12 ещё требуют проверки в матче. Для первого теста соберите 2–6 человек.</p>
+<details><summary>Я ведущий</summary><button id="create" class="secondary">Создать комнату</button></details>
 </section>
 <section id="lobby" class="panel hidden">
 <div class="roomhead"><div><small>КОМНАТА</small><strong id="roomcode">—</strong><small id="roomState">Вход открыт</small></div><button id="copy">Копировать приглашение</button></div>
 <input id="invite" class="invite" readonly aria-label="Ссылка приглашения">
 <div id="players" class="players"></div>
-<div id="hosttools" class="hidden"><button id="share">Показать окно игры</button><button id="start" class="secondary">Разрешить управление</button><button id="stop" class="secondary">Пауза управления / открыть вход</button><p class="hint">После настройки вернитесь в Mednafen. Ввод гостей работает, только пока активно окно игры. Для звука может потребоваться выбор общего доступа к системному аудио.</p></div>
+<div id="hosttools" class="hidden"><button id="share">Показать окно игры</button><button id="start" class="secondary">Разрешить управление</button><button id="stop" class="secondary">Пауза управления / открыть вход</button></div>
 <div id="status" class="status" role="status">Подключено</div>
 <video id="screen" autoplay playsinline controls class="hidden"></video>
 <button id="sound" class="secondary hidden">Включить видео и звук</button>
