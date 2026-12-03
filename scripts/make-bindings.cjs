@@ -1,0 +1,16 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const {BUTTONS, REMOTE_SLOTS} = require('../protocol');
+const keys = [];
+for (let i=0;i<26;i++) keys.push({sdl:97+i, vk:65+i});
+for (let i=0;i<10;i++) keys.push({sdl:48+i, vk:48+i});
+for (const [sdl,vk] of [[96,192],[59,186],[39,222],[44,188],[46,190],[47,191],[92,220],[91,219],[93,221],[45,189],[61,187]]) keys.push({sdl,vk});
+for (let i=0;i<15;i++) keys.push({sdl:282+i, vk:112+i});
+for (let i=0;i<10;i++) keys.push({sdl:256+i, vk:96+i});
+for (const [sdl,vk,extended] of [[266,110,false],[267,111,true],[268,106,false],[269,109,false],[270,107,false],[277,45,true],[127,46,true],[278,36,true],[279,35,true],[280,33,true],[281,34,true],[273,38,true],[274,40,true],[275,39,true],[276,37,true],[32,32,false]]) keys.push({sdl,vk,extended});
+if (keys.length !== 88 || new Set(keys.map(k=>k.sdl)).size !== 88 || new Set(keys.map(k=>k.vk)).size !== 88) throw Error('Invalid bindings');
+let index = 0;
+const bindings = Object.fromEntries(REMOTE_SLOTS.map(slot=>[slot,Object.fromEntries(BUTTONS.map(button=>[button,keys[index++]]))]));
+fs.writeFileSync(path.join(__dirname,'../windows/bindings.json'),JSON.stringify(bindings,null,2)+'\n');
+console.log('Generated 88 distinct bindings for NES ports 2-12');
