@@ -1,0 +1,13 @@
+node_modules/
+runtime/
+assets/
+windows/input-state.json*
+*.log
+.env
+*.zip
+*.nes
+*.nesm
+*.exe
+*.dll
+.npm-cache/
+.npm-logs/
