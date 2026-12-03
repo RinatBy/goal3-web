@@ -11,11 +11,20 @@ function createHostAgent(options = {}) {
   const upstreamOrigin = options.upstreamOrigin || 'https://goal3.uplay2.ru';
   const inputFile = options.inputFile || path.join(__dirname, 'windows', 'input-state.json');
   let browser = null, upstream = null, isHost = false, started = false, receivedAt = 0, states = emptyInputs();
+  let lastWriteError = '';
   function persist() {
     const value = {slots:states, connected:upstream?.readyState === WebSocket.OPEN && isHost && started && Date.now() - receivedAt < 2000, updatedAt:Date.now()};
-    fs.mkdirSync(path.dirname(inputFile), {recursive:true});
-    fs.writeFileSync(inputFile + '.tmp', JSON.stringify(value));
-    fs.renameSync(inputFile + '.tmp', inputFile);
+    try {
+      fs.mkdirSync(path.dirname(inputFile), {recursive:true});
+      fs.writeFileSync(inputFile + '.tmp', JSON.stringify(value));
+      fs.renameSync(inputFile + '.tmp', inputFile);
+      lastWriteError = '';
+    } catch (error) {
+      // Windows can briefly lock the destination while the input bridge reads it.
+      // Keep the latest in-memory state; the 100 ms heartbeat retries the write.
+      if (lastWriteError !== error.message) console.error('Input state write failed:', error.message);
+      lastWriteError = error.message;
+    }
   }
   function reset() { states = emptyInputs(); started = false; persist(); }
   const server = http.createServer((req, res) => {

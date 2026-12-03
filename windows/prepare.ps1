@@ -26,7 +26,7 @@ foreach ($Line in [System.IO.File]::ReadAllLines($Backup)) {
     if ($Line -match '^video\.fs ') { $Lines.Add('video.fs 0'); continue }
     $Lines.Add($Line)
 }
-[System.IO.File]::WriteAllLines($Base, $Lines, [System.Text.Encoding]::UTF8)
+[System.IO.File]::WriteAllLines($Base, $Lines, [System.Text.UTF8Encoding]::new($false))
 $Bindings = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'bindings.json') | ConvertFrom-Json
 $Override = [System.Collections.Generic.List[string]]::new()
 $Override.Add('; Browser guest controls. Port 1 remains the original host gamepad.')

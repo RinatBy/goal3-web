@@ -57,3 +57,34 @@ test('local host agent receives remote input and clears it after disconnect',asy
 test('native binding table has 88 independent keys and no modifier keys',()=>{
   const table=require('../windows/bindings.json');const keys=Object.values(table).flatMap(Object.values);assert.equal(keys.length,88);assert.equal(new Set(keys.map(k=>k.sdl)).size,88);assert.equal(new Set(keys.map(k=>k.vk)).size,88);assert.ok(keys.every(k=>![16,17,18,91,92].includes(k.vk)));
 });
+
+test('a temporary Windows file lock does not disconnect the host or lose the latest input',async t=>{
+  const {url}=await fixture(t);
+  const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'goal3-lock-'));
+  const inputFile=path.join(temporary,'inputs.json');
+  const realRename=fs.renameSync;
+  let failNext=false;
+  fs.renameSync=(source,target)=>{
+    if(target===inputFile&&failNext){failNext=false;const error=new Error('Temporary file sharing lock');error.code='EBUSY';throw error;}
+    return realRename(source,target);
+  };
+  const agent=createHostAgent({remoteOrigin:url,inputFile});
+  const local=await listen(agent.server);
+  t.after(async()=>{fs.renameSync=realRename;await agent.close();fs.rmSync(temporary,{recursive:true,force:true});});
+  const host=await client(local,local);
+  host.send({type:'create'});
+  const {code}=await host.next('created');
+  const player=await client(url);
+  player.send({type:'join',code,slot:2});
+  await player.next('joined');
+  host.send({type:'host-start'});await host.next('started');
+  failNext=true;
+  player.send({type:'input',buttons:{a:true}});
+  await host.next('input',message=>message.buttons.a);
+  const deadline=Date.now()+1500;
+  let state;
+  do {await delay(20);state=JSON.parse(fs.readFileSync(inputFile));}while(!state.slots[2].a&&Date.now()<deadline);
+  assert.equal(failNext,false);
+  assert.equal(state.slots[2].a,true);
+  assert.equal(host.ws.readyState,WebSocket.OPEN);
+});
