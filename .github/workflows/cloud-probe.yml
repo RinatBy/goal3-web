@@ -20,7 +20,7 @@ jobs:
         run: |
           mkdir -p output
           chmod 777 output
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 1g --cpus 2 --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m --mount type=bind,src="$PWD/output",dst=/output goal3-cloud-probe
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 2g --cpus 2 --tmpfs /tmp:rw,exec,nosuid,nodev,size=1536m --mount type=bind,src="$PWD/output",dst=/output goal3-cloud-probe
       - name: Keep synthetic probe evidence
         if: always()
         uses: actions/upload-artifact@v4
