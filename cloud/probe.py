@@ -59,7 +59,12 @@ def probe(output, source=None):
     game_log = None
     try:
         wait_display(display)
-        run(["wineboot", "-u"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with (output / "wineboot.log").open("wb") as boot_log:
+            try:
+                run(["wineboot", "-u"], env=env, stdout=boot_log, stderr=subprocess.STDOUT)
+            except subprocess.CalledProcessError:
+                print((output / "wineboot.log").read_text(errors="replace")[-12000:], flush=True)
+                raise
         # Exclude first-run configuration dialogs from the capture.
         run(["wineserver", "-w"], env=env)
         runtime = Path("/tmp/goal3-runtime")

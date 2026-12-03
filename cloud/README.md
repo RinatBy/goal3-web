@@ -12,7 +12,7 @@ Build from this directory only, so the Docker context contains no ROM or private
 
 The image runs as uid 10001. It opens no listener. Start without assets for a synthetic Win32 window, native SendInput and screenshot test. A bind-mounted output directory must be writable by uid 10001:
 
-    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 1g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,size=512m --mount type=bind,src=/absolute/output,dst=/output goal3-cloud-probe
+    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 1g --cpus 2 --tmpfs /tmp:rw,exec,nosuid,nodev,size=512m --mount type=bind,src=/absolute/output,dst=/output goal3-cloud-probe
 
 For the real H7 test, add a read-only mount of the original supplied folder at /assets. Never commit or publish that folder. The probe verifies the reviewed ROM SHA-256, copies files to temporary storage, removes hotkeys only in the temporary copy, disables fullscreen, and captures the virtual screen. Audio is deliberately disabled in this first compatibility probe.
 
