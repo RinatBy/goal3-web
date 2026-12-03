@@ -52,6 +52,7 @@ def probe(output, source=None):
     output.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env["DISPLAY"] = ":99"
+    Path(env["WINEPREFIX"]).mkdir(mode=0o700, parents=True, exist_ok=True)
     xvfb_log = (output / "xvfb.log").open("wb")
     display = subprocess.Popen(["Xvfb", ":99", "-screen", "0", "800x600x24", "-nolisten", "tcp"],
                                stdout=xvfb_log, stderr=subprocess.STDOUT, env=env)
@@ -88,6 +89,12 @@ def probe(output, source=None):
             result = json.loads((runtime / "probe-result.json").read_text())
             if not (result.get("win32") and result.get("down") and result.get("up") and result.get("sent") == 2):
                 raise RuntimeError("Win32 input probe did not receive both transitions")
+            pixel = run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(output / "screen.png"),
+                         "-vf", "crop=1:1:200:150", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                        stdout=subprocess.PIPE).stdout
+            if pixel != bytes([32, 180, 90]):
+                raise RuntimeError("Captured pixel does not match the test window")
+            result["capturedWindowVerified"] = True
             result["scope"] = "synthetic-window"
         else:
             time.sleep(8)
