@@ -14,7 +14,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m py_compile cloud/probe.py cloud/preflight.py
+      - run: python3 -m py_compile cloud/probe.py cloud/preflight.py cloud/worker.py
+      - run: node --check cloud/web/client.js
       - run: docker build -t goal3-cloud-probe ./cloud
       - name: Probe isolated Windows window and input
         run: |

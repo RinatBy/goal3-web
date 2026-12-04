@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.nes
+*.nesm
+*.zip
+*.tar.gz
+*.dll
+*.exe

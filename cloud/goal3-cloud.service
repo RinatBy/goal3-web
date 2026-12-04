@@ -1,0 +1,16 @@
+[Unit]
+Description=Goal 3 isolated cloud game worker
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/install -d -o 10001 -g 33 -m 2750 /run/goal3-cloud
+ExecStart=/usr/bin/docker run --rm --name goal3-cloud --network none --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 640m --memory-swap 896m --cpus .65 --group-add 33 --log-opt max-size=10m --log-opt max-file=2 --mount type=bind,src=/opt/goal3-cloud/synthetic-tmp,dst=/tmp --mount type=bind,src=/opt/goal3-cloud/assets,dst=/assets,readonly --mount type=bind,src=/run/goal3-cloud,dst=/run/goal3 goal3-cloud-worker
+ExecStop=/usr/bin/docker stop -t 15 goal3-cloud
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=25
+
+[Install]
+WantedBy=multi-user.target

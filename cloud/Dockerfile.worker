@@ -1,0 +1,14 @@
+FROM debian:forky-slim AS bridge
+RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-i686 && rm -rf /var/lib/apt/lists/*
+COPY input-bridge.c keymap.h /src/
+RUN i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror /src/input-bridge.c -o /input-bridge.exe -luser32
+
+FROM goal3-cloud-probe AS worker
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils python3-aiohttp && rm -rf /var/lib/apt/lists/*
+COPY --from=bridge /input-bridge.exe /opt/goal3/input-bridge.exe
+COPY worker.py probe.py keymap.json /opt/goal3/
+COPY web/ /opt/goal3/web/
+USER 10001:10001
+ENV XDG_CACHE_HOME=/tmp/cache XDG_CONFIG_HOME=/tmp/config XDG_RUNTIME_DIR=/tmp/goal3-xdg PULSE_SERVER=unix:/tmp/goal3-pulse/native
+ENTRYPOINT ["/usr/bin/tini","--","python3","/opt/goal3/worker.py"]

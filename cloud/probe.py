@@ -10,6 +10,7 @@ import time
 
 ROM_NAME = "goal_3_test_002f3.nesm"
 ROM_SHA256 = "14051a7d4b3a4608263f267c7b306411582b227863205f1d79167bd3c6921628"
+EXE_SHA256 = "85c34813c1302eed4f16c1d978420bef9d8acb7a3d42414b9fee9c8ed95e8abd"
 
 def run(args, **kwargs):
     return subprocess.run(args, check=True, timeout=60, **kwargs)
@@ -32,11 +33,13 @@ def prepare_runtime(source, runtime):
     rom = source / ROM_NAME
     if hashlib.sha256(rom.read_bytes()).hexdigest() != ROM_SHA256:
         raise RuntimeError("The supplied ROM does not match the reviewed file")
+    if hashlib.sha256((source / "mednafen.exe").read_bytes()).hexdigest() != EXE_SHA256:
+        raise RuntimeError("The supplied emulator does not match the reviewed H7 build")
     for item in source.iterdir():
         if item.is_file() and item.suffix.lower() in {".dll", ".exe", ".cfg", ".nesm", ".pal"}:
             shutil.copyfile(item, runtime / item.name)
         elif item.is_dir() and item.name in {"palettes", "pgconfig"}:
-            shutil.copytree(item, runtime / item.name)
+            shutil.copytree(item, runtime / item.name, dirs_exist_ok=True)
     config = runtime / "mednafen-09x.cfg"
     text = config.read_text(encoding="utf-8-sig")
     lines = []
@@ -74,7 +77,7 @@ def probe(output, source=None):
             command = ["wine", "/opt/goal3/wine-probe.exe"]
         else:
             executable = prepare_runtime(source, runtime)
-            command = ["wine", str(executable), "-video.fs", "0", "-video.driver", "softfb",
+            command = ["wine", str(executable), "-video.fs", "0", "-video.driver", "sdl",
                        "-sound", "0", "-nes.xscale", "2", "-nes.yscale", "2", ROM_NAME]
         game_log = (output / "wine.log").open("wb")
         game = subprocess.Popen(command, cwd=runtime, env=env, stdout=game_log,
@@ -100,6 +103,7 @@ def probe(output, source=None):
             time.sleep(8)
             if game.poll() is not None:
                 raise RuntimeError("Mednafen did not remain running")
+            capture(output / "screen.png")
             log_file = runtime / "stdout.txt"
             log = log_file.read_text(errors="replace") if log_file.exists() else ""
             (output / "mednafen-stdout.txt").write_text(log)

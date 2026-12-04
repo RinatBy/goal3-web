@@ -2,7 +2,7 @@
 
 Work in progress on the cloud-host branch. The published frontend and current relay are not changed by this branch.
 
-The supplied H7 executable is 32-bit Windows, and its configuration exposes NES ports 1–12. A standard Linux Mednafen package is not a verified replacement. The first gate is running the supplied binary in an isolated Wine/Xvfb worker on the VDS. No desktop on a player's PC is captured.
+The supplied H7 executable is 32-bit Windows, and its configuration exposes NES ports 1-12. A standard Linux Mednafen package is not a verified replacement. The first gate is running the supplied binary in an isolated Wine/Xvfb worker on the VDS. No desktop on a player's PC is captured.
 
 ## Compatibility probe
 
@@ -33,6 +33,12 @@ Run python3 cloud/preflight.py on the VDS before installing or starting anything
 
 Do not expose VNC, X11, Wine, a host desktop or Docker to the internet. TLS nginx remains the public entry point. A service/container should be stopped when the room closes, with a resource limit and a single-room initial capacity.
 
-## Current blocker
+## VDS checkpoint, 2026-12-04
 
-The assistant's built-in browser/native pipe and local execution backend are unavailable. The Timeweb console cannot currently be operated. This branch is preparation, not a completed VDS deployment.
+Browser console access is restored. The exact private H7 executable and ROM have been transferred to /opt/goal3-cloud/assets and verified against the local hashes. They are not included in this repository. Wine 11, a synthetic Win32 window, native SendInput and capture passed on the actual VDS with the default container security profile, network disabled and a 640 MiB memory cap. The real H7 video-only probe then passed, with a visually inspected game frame. H7 requires video.driver=sdl; softfb is a newer Mednafen option and is rejected by this build.
+
+The VDS has one CPU and 2 GiB RAM. Its Wine prefix uses a private disk-backed directory, not the 1536 MiB tmpfs used in CI. The build used a separate resource-limited builder, which was stopped after building. Existing game services remained running.
+
+The experimental worker is built with Dockerfile.worker after building goal3-cloud-probe. It uses one shared MPEG1/MP2 encoder and WebSocket fan-out, with independent input masks for twelve browser seats. The supplied Windows program remains in a container with --network none. aiohttp exposes only a Unix socket to nginx; Wine, X11, PulseAudio and Docker have no public listeners. The native bridge validates 96 unique scan codes and releases stale inputs. A room stops its game after 30 seconds without players.
+
+goal3-cloud.service and nginx-cloud.conf describe the VDS deployment. The /cloud/ preview must pass actual video, audio and input checks before replacing the published local-host UI. Six and twelve human players and latency under real network conditions remain unverified.
