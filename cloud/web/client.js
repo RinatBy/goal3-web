@@ -28,7 +28,7 @@ function join(create){
  connection.addEventListener('open',()=>clearTimeout(timeout),{once:true});
  connection.addEventListener('close',()=>clearTimeout(timeout),{once:true});
  socket.onopen=()=>socket.send(JSON.stringify({type:create?'create':'join',name:$('name').value||'\u0418\u0433\u0440\u043e\u043a',code:$('code').value.trim().toUpperCase(),slot:create?0:Number($('slot').value)}));
- socket.onerror=()=>status('\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c\u0441\u044f. \u041f\u043e\u043f\u0440\u043e\u0431\u0443\u0439\u0442\u0435 \u0435\u0449\u0451 \u0440\u0430\u0437.');
+ socket.onerror=()=>{closeReason=closeReason||'\u041d\u0435 \u0443\u0434\u0430\u043b\u043e\u0441\u044c \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0438\u0442\u044c\u0441\u044f \u043a \u0438\u0433\u0440\u043e\u0432\u043e\u043c\u0443 \u0441\u0435\u0440\u0432\u0435\u0440\u0443. \u041f\u0440\u043e\u0432\u0435\u0440\u044c\u0442\u0435 \u043f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u0438 \u043f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435.';status(closeReason);};
  socket.onclose=()=>{if(socket!==connection)return;cleanup();status(closeReason||'\u0421\u043e\u0435\u0434\u0438\u043d\u0435\u043d\u0438\u0435 \u0437\u0430\u043a\u0440\u044b\u0442\u043e. \u041c\u043e\u0436\u043d\u043e \u0432\u043e\u0439\u0442\u0438 \u0441\u043d\u043e\u0432\u0430 \u043f\u043e \u043a\u043e\u0434\u0443 \u043a\u043e\u043c\u043d\u0430\u0442\u044b.');};
  socket.onmessage=event=>{
   const message=JSON.parse(event.data);
