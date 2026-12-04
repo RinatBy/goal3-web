@@ -1,26 +1,25 @@
 # Goal 3 Online
 
-All players use https://goal3.uplay2.ru in a browser. GitHub Pages serves the frontend; the private Mednafen H7 runtime runs on the VDS. No local launcher or window sharing is required. The browser connects directly to https://goal3-api.uplay2.ru/cloud/ over WSS, without the temporary preview tunnel.
+All players use https://goal3.uplay2.ru in a browser. GitHub Pages serves the browser client and the WebAssembly build of FCEUmm Mod. Each browser runs the game and renders its own video and audio. The VDS hosts the room code and WebRTC signaling service at wss://goal3-api.uplay2.ru/p2p/ws.
 
 ## Playing
 
-Enter your name, create a room and send its invitation to friends. Keyboard controls are arrows, Z/X, Enter and Shift; touch buttons and gamepads are also supported. Enable sound with the sound button. Multiplayer mode still needs to be selected inside the supplied game's menus.
+Create a room and share its code or invitation. Each player selects the supplied goal_3_test_002f3.nesm file locally. The browser checks that the file has the expected SHA-256 and keeps the cartridge in local memory. When everyone is ready, the host clicks Start match. Select multiplayer mode in the game. Use arrows, Z/X, Enter and Shift, or a gamepad. Enable sound in each browser.
 
-The deployment remains experimental. Video latency and smoothness need further work; six and twelve human players have not been verified. See cloud/README.md for the isolated VDS worker and resource limits. Private game assets are never published to GitHub or Pages.
+The host browser orders twelve player masks by frame and sends them via WebRTC data channels. Other browsers emulate those frames in order and compare a periodic RAM checksum. The current transport requires a direct WebRTC connection. Keep the host tab active during play. Twelve room seats and cartridge ports are checked automatically, while real six- and twelve-player matches need separate validation.
 
 ## Publishing
 
-The Pages workflow builds only cloud/web into _site using scripts/build-cloud-page.cjs. It checks direct VDS health and the browser-origin WebSocket before deployment, then checks the published page. These checks do not create a game room or send game inputs.
+The Pages workflow compiles the pinned GPLv2 core, checks twelve cartridge ports on an original synthetic ROM, and builds only the browser assets and corresponding emulator source into _site. It checks the public signaling endpoint before publishing and verifies the WebAssembly and page after publishing.
 
-- cloud/web/: browser frontend and vendored MIT JSMpeg decoder.
-- cloud/worker.py: one shared server game and twelve browser seats.
-- cloud/goal3-cloud.service: isolated Docker worker with a private Unix socket.
-- cloud/nginx-cloud.conf: HTTPS/WSS routing under /cloud/.
-- scripts/verify-cloud-public.cjs: direct API and published frontend smoke checks.
+- p2p/web/: room UI, WebRTC connections, frame synchronization and local rendering.
+- p2p/core/: FCEUmm Mod build, libretro bridge and cartridge probe.
+- p2p/signal.cjs: code assignment, room membership and WebRTC signaling.
+- p2p/goal3-signal.service and p2p/nginx-signal.conf: VDS service and HTTPS/WSS route.
 
 ## Earlier local-host prototype
 
-The original Windows prototype is retained separately in public/, windows/, host-agent.js and START_LOCAL.bat. Those public/ files are no longer the Pages deployment source. The old relay server.js remains independent of the cloud game worker.
+The earlier streaming prototype remains in cloud/. The original Windows prototype remains in public/, windows/, host-agent.js and START_LOCAL.bat.
 
 The original 0948h7_7 directory and ROM stay private. windows/prepare.ps1 creates an ignored runtime and verifies the ROM hash. Never commit the ROM, emulator executable, DLLs, Wine prefix or recorded game streams.
 
@@ -28,4 +27,4 @@ The original 0948h7_7 directory and ROM stay private. windows/prepare.ps1 create
 
 npm run check and npm test validate the retained relay prototype, including slot allocation, room isolation, stale input, disconnect release and temporary state-file locks. They do not establish twelve-player cloud gameplay.
 
-node --check cloud/web/client.js checks frontend syntax. node scripts/build-cloud-page.cjs builds the public artifact. node scripts/verify-cloud-public.cjs --api-only checks the existing VDS without creating a room or sending buttons. Omit --api-only to check the published Pages frontend as well.
+node p2p/check-signal.cjs checks twelve room seats and the signaling boundary. node p2p/core/check.mjs checks the compiled emulator. The browser-netplay workflow also runs two Chromium sessions with a synthetic cartridge and checks that the match continues after the signaling service shuts down.

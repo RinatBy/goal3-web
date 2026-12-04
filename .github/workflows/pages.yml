@@ -25,10 +25,13 @@ jobs:
       - run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
       - run: npm run check
       - run: npm test
-      - run: node --check cloud/web/client.js
-      - run: node scripts/build-cloud-page.cjs
-      - name: Check direct VDS before publishing
-        run: node scripts/verify-cloud-public.cjs --api-only
+      - run: node p2p/check-signal.cjs wss://goal3-api.uplay2.ru/p2p/ws
+      - run: mkdir _p2p
+      - name: Compile twelve-port NES core
+        run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:3.1.74 bash p2p/core/build.sh /src/_p2p
+      - run: node p2p/core/check.mjs
+      - run: cp p2p/web/* _p2p/ && cp cloud/web/style.css _p2p/
+      - run: node p2p/package-page.cjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -48,4 +51,4 @@ jobs:
       - run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
       - run: npm run check
       - run: npm test
-      - run: node scripts/verify-cloud-public.cjs
+      - run: node p2p/verify-page.cjs

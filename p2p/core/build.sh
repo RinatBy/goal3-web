@@ -26,4 +26,5 @@ emcc "$root/p2p/core/bridge.c" -I src/drivers/libretro/libretro-common/include \
   -o "$out/goal3-core.mjs"
 
 cp "$build/source.tar.gz" "$out/fceumm-mod-source.tar.gz"
+cp Copying Authors "$out/"
 cp "$root/p2p/core/bridge.c" "$root/p2p/core/build.sh" "$out/"

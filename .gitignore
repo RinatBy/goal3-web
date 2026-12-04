@@ -12,3 +12,4 @@ windows/input-state.json*
 .npm-cache/
 .npm-logs/
 _site/
+_p2p/
