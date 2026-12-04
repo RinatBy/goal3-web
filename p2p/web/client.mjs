@@ -50,7 +50,7 @@ function updateRoom() {
   $('roomcode').textContent = code;
   $('seat').textContent = label.seat + ' ' + room.slot;
   $('start').hidden = !room.isHost;
-  $('start').disabled = running || !game || players.length < 2 ||
+  $('start').disabled = running || !game ||
     players.some(player => player.id !== room.id && !ready.has(player.id));
   $('players').replaceChildren(...players.map(player => {
     const item = document.createElement('div');

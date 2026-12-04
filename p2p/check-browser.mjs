@@ -63,6 +63,12 @@ try {
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
   assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
+  await host.locator('#start').click({timeout: 10000});
+  await host.waitForFunction(() => {
+    const canvas = document.querySelector('#screen');
+    return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
+  });
+  console.log('The host started a match alone and rendered a frame.');
   await host.reload();
   await host.locator('#create').click();
   await host.locator('#roomcode').waitFor();
