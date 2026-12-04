@@ -11,9 +11,47 @@ trap 'rm -rf -- "$build"' EXIT
 revision=f0ea52190427b136a51da4490e49087fe2ca2abb
 upstream="https://codeload.github.com/Tippek/libretro-fceumm-mod/tar.gz/$revision"
 curl -fsSL --retry 2 "$upstream" -o "$build/source.tar.gz"
-tar -xzf "$build/source.tar.gz" -C "$build" --strip-components=1
+source="libretro-fceumm-mod-$revision"
+tar -xzf "$build/source.tar.gz" -C "$build"
+patch --batch --ignore-whitespace -d "$build/$source" -p1 <<'PATCH'
+--- a/src/ppu.c
++++ b/src/ppu.c
+@@ -1880 +1880,3 @@
+-	RefreshLine(256+16);
++	/* Draw the entire scanline without advancing the CPU. */
++	const int end = wss + 16;
++	RefreshLine(end);
+@@ -1888 +1890 @@
+-	CheckSpriteHit(256+16);
++	CheckSpriteHit(end);
+@@ -1951,8 +1953,2 @@
+-	if((wss>256))
+-	{
+-	if (lasttile > 66) lasttile = 66; //mod: 256+ widht
+-	}
+-	else
+-	{
+-	if (lasttile > 34) lasttile = 34;
+-	}
++	const int endtile = (wss + 16) >> 3;
++	if (lasttile > endtile) lasttile = endtile;
+@@ -1983,6 +1979,6 @@
+-		FCEU_dwmemset(Pline, tem, numtiles * 8);
+-
+-
+-		P += numtiles * 8;
+-
+-		Pline = P;
++		/* The first two tiles only prime the background fetch pipeline. */
++		const int visible_tiles = lasttile - (firsttile < 2 ? 2 : firsttile);
++		if (visible_tiles > 0) {
++			FCEU_dwmemset(P, tem, visible_tiles * 8);
++			Pline = P + visible_tiles * 8;
++		}
+PATCH
+tar -czf "$out/fceumm-mod-source.tar.gz" -C "$build" "$source"
 
-cd "$build"
+cd "$build/$source"
 emmake make -f Makefile.libretro -j2 platform=emscripten AR=emar TARGET=core.a \
   'CC=emcc -fno-common -Wno-error=implicit-function-declaration -Wno-error=int-conversion -sUSE_ZLIB=1'
 
@@ -25,6 +63,5 @@ emcc "$root/p2p/core/bridge.c" -I src/drivers/libretro/libretro-common/include \
   -sEXPORTED_FUNCTIONS=_malloc,_free -sENVIRONMENT=web,node \
   -o "$out/goal3-core.mjs"
 
-cp "$build/source.tar.gz" "$out/fceumm-mod-source.tar.gz"
 cp Copying Authors "$out/"
 cp "$root/p2p/core/bridge.c" "$root/p2p/core/build.sh" "$out/"

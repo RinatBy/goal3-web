@@ -12,10 +12,14 @@ const probe = makeProbeRom();
 
 async function setup(rom) {
   let geometry;
+  let scanline;
   let samples = 0;
   const core = await makeCore({
     wasmBinary, print() {}, printErr() {},
-    onVideo(_frame, width, height) { geometry = [width, height]; },
+    onVideo(frame, width, height, stride) {
+      geometry = [width, height];
+      scanline = frame.slice(100 * stride, 100 * stride + width);
+    },
     onAudio(audio) { samples += audio.length; }
   });
   const data = core._malloc(rom.length);
@@ -29,6 +33,7 @@ async function setup(rom) {
       return core._goal3_ram_hash() >>> 0;
     },
     geometry: () => geometry,
+    scanline: () => scanline,
     samples: () => samples
   };
 }
@@ -48,8 +53,12 @@ for (let port = -1; port < 12; port++) {
 }
 assert.equal(hashes.size, 13, 'Each of the twelve controller ports must reach the ROM');
 assert.equal(a.geometry()[0], 512);
+const scanline = a.scanline();
+assert.equal(new Set(scanline.subarray(0, 8)).size, 2, 'The probe draws contrasting stripes');
+assert.ok(scanline.subarray(256).every((pixel, x) => pixel === scanline[x]),
+  'The background pattern must reach the right edge of the wide frame');
 assert.ok(a.samples() > 0);
-console.log('Wasm produced wide video and audio with twelve independent cartridge inputs.');
+console.log('Wasm rendered both halves of the wide frame and passed audio and twelve-port input checks.');
 
 if (process.argv[3]) {
   const rom = readFileSync(process.argv[3]);
