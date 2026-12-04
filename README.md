@@ -4,7 +4,9 @@ All players use https://goal3.uplay2.ru in a browser. GitHub Pages serves the br
 
 ## Playing
 
-Create a room and share its code or invitation. Each player selects the supplied goal_3_test_002f3.nesm file locally. The browser checks that the file has the expected SHA-256 and keeps the cartridge in local memory. When everyone is ready, the host clicks Start match. Select multiplayer mode in the game. Use arrows, Z/X, Enter and Shift, or a gamepad. Enable sound in each browser.
+Create a room and share its code or invitation. Each browser automatically loads the ROM from the VDS after joining and checks the expected SHA-256. It reuses the verified file from Cache Storage until the version changes or the browser clears it. When everyone is ready, the host clicks Start match. Select multiplayer mode in the game. Use arrows, Z/X, Enter and Shift, or a gamepad. Enable sound in each browser.
+
+The VDS ROM is configured with GOAL3_ROM. On joining, the signaling service sends a download ticket valid while that connection is open. The ROM stays out of GitHub Pages and the Git repository.
 
 The host browser orders twelve player masks by frame and sends them via WebRTC data channels. Other browsers emulate those frames in order and compare a periodic RAM checksum. The current transport requires a direct WebRTC connection. Keep the host tab active during play. Twelve room seats and cartridge ports are checked automatically, while real six- and twelve-player matches need separate validation.
 

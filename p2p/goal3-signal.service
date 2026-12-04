@@ -6,6 +6,7 @@ After=network.target
 WorkingDirectory=/opt/goal3-p2p
 ExecStart=/opt/goal3-node/bin/node /opt/goal3-p2p/signal.cjs
 Environment=NODE_PATH=/opt/goal3-web/node_modules
+Environment=GOAL3_ROM=/opt/goal3-p2p/rom/goal_3_test_002f3.nesm
 DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

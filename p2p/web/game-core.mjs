@@ -3,12 +3,31 @@ import createCore from './goal3-core.mjs';
 const ROM_SHA256 = '14051a7d4b3a4608263f267c7b306411582b227863205f1d79167bd3c6921628';
 const PORTS = 12;
 
-export async function readRom(file) {
-  if (!file || file.size !== 524304) throw new Error('rom');
-  const bytes = new Uint8Array(await file.arrayBuffer());
+async function validateRom(bytes) {
+  if (bytes.length !== 524304) throw new Error('rom');
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   const digest = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   if (digest !== ROM_SHA256) throw new Error('rom');
+  return bytes;
+}
+
+export async function fetchRom(signalUrl, ticket, signal) {
+  const url = new URL('rom/' + ROM_SHA256, signalUrl);
+  url.protocol = url.protocol === 'wss:' ? 'https:' : 'http:';
+  const cache = await globalThis.caches?.open('goal3-rom-v1').catch(() => null);
+  const stored = await cache?.match(url.href).catch(() => null);
+  if (stored) {
+    try { return await validateRom(new Uint8Array(await stored.arrayBuffer())); }
+    catch { await cache.delete(url.href).catch(() => {}); }
+  }
+  if (!ticket) throw new Error('rom-network');
+  const response = await fetch(url, {
+    headers: {Authorization: 'Bearer ' + ticket}, cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)])
+  });
+  if (!response.ok) throw new Error('rom-network');
+  const bytes = await validateRom(new Uint8Array(await response.arrayBuffer()));
+  await cache?.put(url.href, new Response(bytes)).catch(() => {});
   return bytes;
 }
 

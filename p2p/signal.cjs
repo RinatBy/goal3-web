@@ -1,6 +1,7 @@
 'use strict';
 const {createServer} = require('node:http');
-const {randomInt, randomUUID} = require('node:crypto');
+const {createHash, randomBytes, randomInt, randomUUID} = require('node:crypto');
+const {readFileSync} = require('node:fs');
 const {WebSocketServer, WebSocket} = require('ws');
 
 const CAPACITY = 12;
@@ -8,16 +9,45 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_LIMIT = 12;
 const HEARTBEAT_MS = 15000;
 
-function createSignalingServer({origins = ['https://goal3.uplay2.ru']} = {}) {
+function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = null} = {}) {
   const rooms = new Map();
+  const romTickets = new Map();
   const allowedOrigins = new Set(origins);
+  const romVersion = rom ? createHash('sha256').update(rom).digest('hex') : null;
   const http = createServer((req, res) => {
+    if (romVersion && req.url === '/rom/' + romVersion) {
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Cache-Control', 'no-store');
+      const origin = req.headers.origin;
+      if (!allowedOrigins.has(origin)) { res.writeHead(403).end(); return; }
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {'Access-Control-Allow-Methods': 'GET',
+          'Access-Control-Allow-Headers': 'Authorization', 'Access-Control-Max-Age': '600'}).end();
+        return;
+      }
+      const authorization = req.headers.authorization || '';
+      const peer = authorization.startsWith('Bearer ') && romTickets.get(authorization.slice(7));
+      if (req.method !== 'GET' || !peer || peer.ws.readyState !== WebSocket.OPEN) {
+        res.writeHead(403).end();
+        return;
+      }
+      const now = Date.now();
+      if (peer.lastRomFetch && now - peer.lastRomFetch < 1000) { res.writeHead(429).end(); return; }
+      peer.lastRomFetch = now;
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': rom.length,
+        'X-Content-Type-Options': 'nosniff'
+      }).end(rom);
+      return;
+    }
     if (req.method !== 'GET' || req.url !== '/health') {
       res.writeHead(404).end();
       return;
     }
     res.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
-    res.end(JSON.stringify({ok: true, mode: 'signaling', capacity: CAPACITY, rooms: rooms.size}));
+    res.end(JSON.stringify({ok: true, mode: 'signaling', capacity: CAPACITY, rooms: rooms.size, romVersion}));
   });
   const wss = new WebSocketServer({noServer: true, perMessageDeflate: false, maxPayload: 16384});
   http.on('upgrade', (req, stream, head) => {
@@ -81,7 +111,12 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru']} = {}) {
     peer.name = typeof data.name === 'string' ? data.name.trim().slice(0, 24) : '';
     peer.room = room;
     room.peers.set(peer.id, peer);
-    send(peer, {type: 'joined', id: peer.id, code: room.code, slot, host: room.host.id});
+    if (romVersion) {
+      peer.romTicket = randomBytes(24).toString('base64url');
+      romTickets.set(peer.romTicket, peer);
+    }
+    send(peer, {type: 'joined', id: peer.id, code: room.code, slot, host: room.host.id,
+      romTicket: peer.romTicket});
     broadcast(room);
   }
 
@@ -125,12 +160,14 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru']} = {}) {
       }
     });
     ws.on('close', () => {
+      romTickets.delete(peer.romTicket);
       const room = peer.room;
       if (!room) return;
       room.peers.delete(peer.id);
       if (room.host === peer) {
         rooms.delete(room.code);
         for (const guest of room.peers.values()) {
+          romTickets.delete(guest.romTicket);
           send(guest, {type: 'closed', reason: 'host-left'});
           guest.ws.close(1000, 'Host left');
         }
@@ -162,7 +199,8 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru']} = {}) {
 }
 
 if (require.main === module) {
-  const signal = createSignalingServer();
+  const rom = process.env.GOAL3_ROM ? readFileSync(process.env.GOAL3_ROM) : null;
+  const signal = createSignalingServer({rom});
   signal.http.listen(8094, '127.0.0.1', () => console.log('Goal 3 signaling ready'));
   process.once('SIGTERM', () => signal.close().then(() => process.exit(0)));
 }

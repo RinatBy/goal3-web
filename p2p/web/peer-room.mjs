@@ -29,6 +29,7 @@ export class PeerRoom {
         this.id = message.id;
         this.host = message.host;
         this.slot = message.slot;
+        this.romTicket = message.romTicket;
       } else if (message.type === 'room') {
         this.update(message);
       } else if (message.type === 'signal') {

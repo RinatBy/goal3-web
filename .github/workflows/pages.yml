@@ -25,7 +25,7 @@ jobs:
       - run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
       - run: npm run check
       - run: npm test
-      - run: node p2p/check-signal.cjs wss://goal3-api.uplay2.ru/p2p/ws
+      - run: node p2p/check-signal.cjs wss://goal3-api.uplay2.ru/p2p/ws 14051a7d4b3a4608263f267c7b306411582b227863205f1d79167bd3c6921628
       - run: mkdir _p2p
       - name: Compile twelve-port NES core
         run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:3.1.74 bash p2p/core/build.sh /src/_p2p

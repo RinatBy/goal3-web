@@ -1,10 +1,11 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {once} = require('node:events');
+const {createHash} = require('node:crypto');
 const {WebSocket} = require('ws');
 const {createSignalingServer} = require('./signal.cjs');
 
-async function verify(url, origin) {
+async function verify(url, origin, romVersion) {
   const sockets = [];
   function peer() {
     const ws = new WebSocket(url, {origin, handshakeTimeout: 8000});
@@ -33,6 +34,19 @@ async function verify(url, origin) {
     const room = await message(host, 'joined');
     assert.match(room.code, /^[A-HJ-NP-Z2-9]{8}$/);
     assert.equal(room.slot, 1);
+    if (romVersion) {
+      const romUrl = new URL('rom/' + romVersion, url);
+      romUrl.protocol = romUrl.protocol === 'wss:' ? 'https:' : 'http:';
+      const request = headers => fetch(romUrl, {headers, signal: AbortSignal.timeout(8000)});
+      assert.equal((await request({origin})).status, 403);
+      assert.equal((await request({origin: 'https://other.invalid',
+        authorization: 'Bearer ' + room.romTicket})).status, 403);
+      const response = await request({origin, authorization: 'Bearer ' + room.romTicket});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('access-control-allow-origin'), origin);
+      assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'),
+        romVersion);
+    }
     const guests = [];
     for (let slot = 2; slot <= 12; slot++) {
       const guest = peer();
@@ -65,13 +79,15 @@ async function verify(url, origin) {
 (async () => {
   const origin = 'https://goal3.uplay2.ru';
   if (process.argv[2]) {
-    await verify(process.argv[2], origin);
+    await verify(process.argv[2], origin, process.argv[3]);
   } else {
-    const server = createSignalingServer({origins: [origin]});
+    const rom = Buffer.from('Synthetic cartridge for testing the authorized download');
+    const server = createSignalingServer({origins: [origin], rom});
     try {
       server.http.listen(0, '127.0.0.1');
       await once(server.http, 'listening');
-      await verify('ws://127.0.0.1:' + server.http.address().port + '/ws', origin);
+      await verify('ws://127.0.0.1:' + server.http.address().port + '/ws', origin,
+        createHash('sha256').update(rom).digest('hex'));
     } finally { await server.close(); }
   }
   console.log('Room code, twelve seats, isolated signals, and host exit passed.');

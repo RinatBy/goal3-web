@@ -1,6 +1,7 @@
 node_modules/
 runtime/
 assets/
+rom/
 windows/input-state.json*
 *.log
 .env

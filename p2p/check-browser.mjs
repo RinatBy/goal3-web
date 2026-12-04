@@ -9,7 +9,7 @@ import {makeProbeRom} from './core/probe-rom.mjs';
 
 const rom = makeProbeRom();
 const digest = createHash('sha256').update(rom).digest('hex');
-const server = signal.createSignalingServer({origins: ['http://127.0.0.1:8095']});
+const server = signal.createSignalingServer({origins: ['http://127.0.0.1:8095'], rom});
 const site = 'http://127.0.0.1:8095/';
 const webroot = resolve(process.argv[2] || '_p2p');
 const mime = {html: 'text/html', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm'};
@@ -25,8 +25,14 @@ try {
   browser = await chromium.launch();
   const pages = await Promise.all([browser.newPage(), browser.newPage()]);
   const errors = [];
+  const transfers = new Map();
   for (const page of pages) {
     page.on('pageerror', error => errors.push(error.message));
+    page.on('response', response => {
+      if (response.url().endsWith('/rom/' + digest) && response.status() === 200) {
+        transfers.set(page, (transfers.get(page) || 0) + 1);
+      }
+    });
     await page.route(site + '**', async route => {
       const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
       if (!files.includes(file)) { await route.fulfill({status: 404}); return; }
@@ -40,16 +46,20 @@ try {
   }
   const [host, guest] = pages;
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
+  await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
+  assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
+  await host.reload();
+  await host.locator('#create').click();
   await host.locator('#roomcode').waitFor();
+  await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
+  assert.equal(transfers.get(host), 1, 'Reloading uses the cached ROM');
   const code = await host.locator('#roomcode').textContent();
   await guest.locator('#code').fill(code);
   await guest.locator('#join').click();
   await guest.locator('#roomcode').waitFor();
   assert.equal(await guest.locator('#roomcode').textContent(), code);
-  for (const page of pages) {
-    await page.locator('#rom').setInputFiles({name: 'probe.nesm', mimeType: 'application/octet-stream', buffer: rom});
-  }
   await host.locator('#start').click({timeout: 20000});
+  assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
   for (const page of pages) await page.waitForFunction(() => {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;

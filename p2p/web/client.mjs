@@ -1,21 +1,21 @@
-import {loadGame, readRom} from './game-core.mjs';
+import {fetchRom, loadGame} from './game-core.mjs';
 import {PeerRoom} from './peer-room.mjs';
 
 const label = {
   name: 'Твоё имя', create: 'Создать комнату', 'room-code': 'Код комнаты', join: 'Войти',
   room: 'Комната', invite: 'Скопировать приглашение', leave: 'Выйти',
-  rom: 'Выбери goal_3_test_002f3.nesm', start: 'Начать матч', sound: 'Включить звук',
+  retry: '\u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0443', start: 'Начать матч', sound: 'Включить звук',
   muted: 'Звук включён', fullscreen: 'На весь экран', controls: 'Стрелки · Z / X · Enter · Shift',
   connection: 'Не удалось подключиться к серверу комнат.', direct: 'Прямое соединение не установлено.',
-  entered: 'Выберите файл игры. Когда все будут готовы, ведущий сможет начать матч.',
-  loading: 'Загружаем игру…', badRom: 'Нужен файл goal_3_test_002f3.nesm той же версии, что у остальных игроков.',
+  entered: 'Когда все будут готовы, ведущий сможет начать матч.',
+  loading: 'Загружаем игру…', badRom: 'Не удалось загрузить файл игры.',
   core: 'Не удалось запустить эмулятор.', copied: 'Ссылка скопирована.',
   missing: 'Комната не найдена. Проверь код.', started: 'Матч уже идёт.',
   full: 'Все места заняты.', busy: 'Сервер комнат занят. Попробуйте позже.',
   'host-left': 'Ведущий вышел из комнаты.', closed: 'Соединение с комнатой закрыто.',
   slow: 'Соединение слишком медленное.', desync: 'Матч остановлен: состояние игры разошлось.',
   lost: 'Матч остановлен: прервалась связь с ведущим.', match: 'Матч начался.',
-  ready: 'Готов', joining: 'Подключение…', needsRom: 'Ожидает файл', player: 'Игрок',
+  ready: 'Готов', joining: 'Подключение…', needsRom: 'Загружает игру', player: 'Игрок',
   seat: 'Твоё место'
 };
 
@@ -30,6 +30,7 @@ const keys = {
   Enter: 64, NumpadEnter: 64, ShiftLeft: 128, ShiftRight: 128
 };
 let room, game, running = false, keyboard = 0, touch = 0, pad = 0;
+let preparation;
 let nextFrame = 0, nextAt = 0, received = [], lastPacket = 0, lastSent = -1;
 const ready = new Set();
 const connected = new Set();
@@ -66,6 +67,8 @@ function updateRoom() {
 
 function leave(message = '') {
   running = false;
+  preparation?.abort();
+  preparation = null;
   room?.close();
   room = null;
   game?.dispose();
@@ -79,7 +82,7 @@ function leave(message = '') {
   remote.clear();
   masks.fill(0);
   edges.fill(0);
-  $('rom').value = '';
+  $('retry').hidden = true;
   $('sound').textContent = label.sound;
   $('lobby').hidden = false;
   $('match').hidden = true;
@@ -95,8 +98,9 @@ function enter(type) {
   status('joining');
   room = new PeerRoom(signalUrl, {
     room() {
-      if ($('room').hidden) status('entered');
+      const firstUpdate = $('room').hidden;
       updateRoom();
+      if (firstUpdate) void prepareGame();
     },
     peer(id, open, error) {
       if (open) {
@@ -256,26 +260,31 @@ $('invite').onclick = async () => {
     status(url.href);
   }
 };
-$('rom').onchange = async () => {
-  if (game || !room?.room) return;
+async function prepareGame() {
+  if (game || preparation || !room?.room) return;
   const currentRoom = room;
-  const field = $('rom');
-  field.disabled = true;
+  const transfer = new AbortController();
+  preparation = transfer;
+  $('retry').hidden = true;
   status('loading');
   try {
-    const bytes = await readRom(field.files[0]);
+    const bytes = await fetchRom(signalUrl, currentRoom.romTicket, transfer.signal);
     const candidate = await loadGame(bytes, $('screen'));
     if (room !== currentRoom) { candidate.dispose(); return; }
     game = candidate;
     if (!room.isHost) room.send(room.host, control('ready'));
-    status('ready');
+    status('entered');
     updateRoom();
   } catch (error) {
-    if (room === currentRoom) status(error.message === 'rom' ? 'badRom' : 'core');
+    if (room === currentRoom) {
+      status(error.message === 'core' ? 'core' : 'badRom');
+      $('retry').hidden = false;
+    }
   } finally {
-    field.disabled = false;
+    if (preparation === transfer) preparation = null;
   }
-};
+}
+$('retry').onclick = () => void prepareGame();
 $('start').onclick = () => {
   if (!room?.isHost || $('start').disabled) return;
   room.signal({type: 'lock'});
