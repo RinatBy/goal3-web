@@ -1,32 +1,31 @@
 # Goal 3 Online
 
-Browser guests connect to a Windows host running the supplied Mednafen H7 build. The public relay transports room messages, WebRTC signaling and game buttons. It does not run or distribute the game.
+All players use https://goal3.uplay2.ru in a browser. GitHub Pages serves the frontend; the private Mednafen H7 runtime runs on the VDS. No local launcher or window sharing is required. The browser connects directly to https://goal3-api.uplay2.ru/cloud/ over WSS, without the temporary preview tunnel.
 
-## First match
+## Playing
 
-1. On the host computer, open `START_LOCAL.bat`.
-2. On the local page, expand **Я ведущий** and create a room.
-3. Choose **Показать окно игры** and share the Mednafen window. Enable audio sharing if the browser offers it.
-4. Send the invitation to the other players. They open it in a browser and choose an available place.
-5. In Mednafen select the required multiplayer mode. On the host page choose **Разрешить управление**, then return focus to Mednafen.
-6. To allow another player to join, use **Пауза управления / открыть вход**. Closing Mednafen stops the local helpers.
+Enter your name, create a room and send its invitation to friends. Keyboard controls are arrows, Z/X, Enter and Shift; touch buttons and gamepads are also supported. Enable sound with the sound button. Multiplayer mode still needs to be selected inside the supplied game's menus.
 
-The host uses the original port 1 gamepad mapping. Alt+Shift+1 configures that gamepad; Escape closes the private emulator copy. Remote input is restricted to that emulator process while its window has focus. Windows may block input if the emulator runs as administrator and the bridge does not; run both normally.
+The deployment remains experimental. Video latency and smoothness need further work; six and twelve human players have not been verified. See cloud/README.md for the isolated VDS worker and resource limits. Private game assets are never published to GitHub or Pages.
 
-## Files and hosting
+## Publishing
 
-- The original `0948h7_7` directory remains next to `app` on the host computer. `windows/prepare.ps1` copies it to an ignored private runtime and verifies the ROM SHA-256. No ROM or emulator executable is published.
-- `server.js` runs on Linux at `127.0.0.1:8091`, behind nginx HTTPS/WSS.
-- `host-agent.js` runs only on `127.0.0.1:8088` on the Windows host, with an outgoing WSS connection to the public relay. There is no inbound Windows router port to open.
-- `public/` is the GitHub Pages frontend; `public/config.js` holds the public API and invitation origins.
-- Dependencies: Node.js 20+ and the pinned `ws` package. `npm ci --ignore-scripts --omit=optional` installs the relay dependency.
+The Pages workflow builds only cloud/web into _site using scripts/build-cloud-page.cjs. It checks direct VDS health and the browser-origin WebSocket before deployment, then checks the published page. These checks do not create a game room or send game inputs.
 
-## Validation and limits
+- cloud/web/: browser frontend and vendored MIT JSMpeg decoder.
+- cloud/worker.py: one shared server game and twelve browser seats.
+- cloud/goal3-cloud.service: isolated Docker worker with a private Unix socket.
+- cloud/nginx-cloud.conf: HTTPS/WSS routing under /cloud/.
+- scripts/verify-cloud-public.cjs: direct API and published frontend smoke checks.
 
-`npm test` exercises room allocation for 11 guests, isolated input, disconnect and stale-input release, origin rejection and delivery into the local host state file. `npm run check` checks JavaScript syntax. `windows/bridge.ps1 -ValidateOnly` checks the native Windows INPUT structure without sending keys.
+## Earlier local-host prototype
 
-There are 12 room places and 88 unique key bindings for ports 2–12. This is not a claim that a 12-person match has passed an end-to-end gameplay test. Start with two players, then test six and twelve. The supplied ROM must be configured for the corresponding players in its own menus.
+The original Windows prototype is retained separately in public/, windows/, host-agent.js and START_LOCAL.bat. Those public/ files are no longer the Pages deployment source. The old relay server.js remains independent of the cloud game worker.
 
-Video/audio and native Mednafen input require a real host/guest test. Each guest receives a separate WebRTC video stream from the host, so host upload bandwidth grows with the player count. TURN is optional configuration and currently not assumed: some NAT/mobile networks need a TURN relay. Audio capture support varies by browser and selected capture source.
+The original 0948h7_7 directory and ROM stay private. windows/prepare.ps1 creates an ignored runtime and verifies the ROM hash. Never commit the ROM, emulator executable, DLLs, Wine prefix or recorded game streams.
 
-The relay is a test service: rooms disappear on restart. The 12-character invitation is a room access capability; share it with the intended players.
+## Checks
+
+npm run check and npm test validate the retained relay prototype, including slot allocation, room isolation, stale input, disconnect release and temporary state-file locks. They do not establish twelve-player cloud gameplay.
+
+node --check cloud/web/client.js checks frontend syntax. node scripts/build-cloud-page.cjs builds the public artifact. node scripts/verify-cloud-public.cjs --api-only checks the existing VDS without creating a room or sending buttons. Omit --api-only to check the published Pages frontend as well.

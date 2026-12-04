@@ -18,10 +18,21 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: node --check cloud/web/client.js
+      - run: node scripts/build-cloud-page.cjs
+      - name: Check direct VDS before publishing
+        run: node scripts/verify-cloud-public.cjs --api-only
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: public
+          path: _site
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
@@ -37,4 +48,4 @@ jobs:
       - run: npm ci --ignore-scripts --omit=optional --no-audit --no-fund
       - run: npm run check
       - run: npm test
-      - run: node scripts/verify-public.js
+      - run: node scripts/verify-cloud-public.cjs

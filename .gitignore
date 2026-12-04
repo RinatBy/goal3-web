@@ -11,3 +11,4 @@ windows/input-state.json*
 *.dll
 .npm-cache/
 .npm-logs/
+_site/

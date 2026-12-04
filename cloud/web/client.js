@@ -3,7 +3,8 @@ const $=id=>document.getElementById(id);
 let socket, player, slot, room, lastMask=-1, gamepadMask=0, keyboardMask=0, touchMask=0, playing=false;
 const keys={ArrowUp:0,ArrowDown:1,ArrowLeft:2,ArrowRight:3,KeyZ:4,KeyX:5,Enter:6,NumpadEnter:6,ShiftLeft:7,ShiftRight:7};
 const base=new URL('./',location.href);
-const wsUrl=path=>new URL(path,base).href.replace(/^http/,'ws');
+const apiBase=new URL(document.querySelector('meta[name="goal3-api"]')?.content||'./',base);
+const wsUrl=path=>new URL(path,apiBase).href.replace(/^http/,'ws');
 const status=text=>{$('status').textContent=text;};
 for(let i=1;i<=12;i++){const o=document.createElement('option');o.value=i;o.textContent='\u0418\u0433\u0440\u043e\u043a '+i;$('slot').append(o);}
 $('code').value=new URLSearchParams(location.search).get('room')||'';
