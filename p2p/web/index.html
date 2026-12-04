@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="goal3-signal" content="wss://goal3-api.uplay2.ru/p2p/ws">
+  <title>Goal 3 Online</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header><h1>Goal 3 <em>Online</em></h1></header>
+  <section id="home" class="panel">
+    <label><span data-text="name"></span><input id="name" maxlength="24" autocomplete="nickname"></label>
+    <div class="actions"><button id="create" class="primary" data-text="create"></button></div>
+    <form id="join-form" class="join">
+      <label><span data-text="room-code"></span><input id="code" maxlength="8" autocapitalize="characters" required></label>
+      <button id="join" data-text="join"></button>
+    </form>
+  </section>
+  <section id="room" hidden>
+    <div class="roomline">
+      <strong><span data-text="room"></span> <span id="roomcode"></span></strong>
+      <span id="seat"></span>
+      <button id="invite" data-text="invite"></button>
+      <button id="leave" data-text="leave"></button>
+    </div>
+    <div id="lobby" class="panel">
+      <label><span data-text="rom"></span><input type="file" id="rom" accept=".nesm,.nes"></label>
+      <div id="players" class="players"></div>
+      <button id="start" class="primary" data-text="start" hidden disabled></button>
+    </div>
+    <div id="match" hidden>
+      <div class="screen"><canvas id="screen" width="512" height="224" tabindex="0"></canvas></div>
+      <div class="toolbar">
+        <button id="sound" data-text="sound"></button>
+        <button id="fullscreen" data-text="fullscreen"></button>
+        <span data-text="controls"></span>
+      </div>
+      <div class="touch">
+        <div class="dpad">
+          <button data-bit="1" class="up">&#9650;</button><button data-bit="4" class="left">&#9664;</button>
+          <button data-bit="2" class="down">&#9660;</button><button data-bit="8" class="right">&#9654;</button>
+        </div>
+        <div class="middle"><button data-bit="128">SELECT</button><button data-bit="64">START</button></div>
+        <div class="ab"><button data-bit="32">B</button><button data-bit="16">A</button></div>
+      </div>
+    </div>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script type="module" src="client.mjs"></script>
+</body>
+</html>

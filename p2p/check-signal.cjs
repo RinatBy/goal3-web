@@ -1,0 +1,78 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {once} = require('node:events');
+const {WebSocket} = require('ws');
+const {createSignalingServer} = require('./signal.cjs');
+
+async function verify(url, origin) {
+  const sockets = [];
+  function peer() {
+    const ws = new WebSocket(url, {origin, handshakeTimeout: 8000});
+    const inbox = [];
+    ws.on('error', () => {});
+    ws.on('message', raw => inbox.push(JSON.parse(raw)));
+    sockets.push(ws);
+    return {
+      ws, inbox,
+      open: once(ws, 'open'),
+      send: data => ws.send(JSON.stringify(data))
+    };
+  }
+  async function message(client, type, predicate = () => true) {
+    for (let attempt = 0; attempt < 160; attempt++) {
+      const position = client.inbox.findIndex(data => data.type === type && predicate(data));
+      if (position >= 0) return client.inbox.splice(position, 1)[0];
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error('No ' + type + ' response');
+  }
+  try {
+    const host = peer();
+    await host.open;
+    host.send({type: 'create', name: 'Room check'});
+    const room = await message(host, 'joined');
+    assert.match(room.code, /^[A-HJ-NP-Z2-9]{8}$/);
+    assert.equal(room.slot, 1);
+    const guests = [];
+    for (let slot = 2; slot <= 12; slot++) {
+      const guest = peer();
+      await guest.open;
+      guest.send({type: 'join', code: room.code, name: 'Guest ' + slot});
+      const joined = await message(guest, 'joined');
+      assert.equal(joined.slot, slot);
+      assert.equal(joined.host, room.id);
+      guests.push({...guest, id: joined.id});
+    }
+    const extra = peer();
+    await extra.open;
+    extra.send({type: 'join', code: room.code});
+    assert.equal((await message(extra, 'error')).reason, 'full');
+    host.send({type: 'signal', to: guests[10].id, signal: {type: 'offer', sdp: 'offer test'}});
+    assert.equal((await message(guests[10], 'signal')).from, room.id);
+    guests[10].send({type: 'signal', to: room.id, signal: {type: 'answer', sdp: 'answer test'}});
+    assert.equal((await message(host, 'signal')).from, guests[10].id);
+    guests[10].send({type: 'input', mask: 16});
+    host.send({type: 'lock'});
+    await message(host, 'room', value => value.locked);
+    assert.ok(host.inbox.every(value => value.type !== 'input'));
+    host.ws.close();
+    assert.equal((await message(guests[0], 'closed')).reason, 'host-left');
+  } finally {
+    for (const ws of sockets) ws.terminate();
+  }
+}
+
+(async () => {
+  const origin = 'https://goal3.uplay2.ru';
+  if (process.argv[2]) {
+    await verify(process.argv[2], origin);
+  } else {
+    const server = createSignalingServer({origins: [origin]});
+    try {
+      server.http.listen(0, '127.0.0.1');
+      await once(server.http, 'listening');
+      await verify('ws://127.0.0.1:' + server.http.address().port + '/ws', origin);
+    } finally { await server.close(); }
+  }
+  console.log('Room code, twelve seats, isolated signals, and host exit passed.');
+})().catch(error => { console.error(error); process.exitCode = 1; });

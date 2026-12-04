@@ -1,0 +1,157 @@
+const ICE = {iceServers: [{urls: 'stun:stun.l.google.com:19302'}]};
+const MAX_BUFFER = 32 * 1024;
+const DIRECT_TIMEOUT = 15000;
+
+export class PeerRoom {
+  constructor(url, events) {
+    this.url = url;
+    this.events = events;
+    this.links = new Map();
+  }
+
+  connect(request) {
+    const socket = new WebSocket(this.url);
+    this.socket = socket;
+    this.socketTimer = setTimeout(() => {
+      this.events.error('connection');
+      socket.close();
+    }, 10000);
+    socket.onopen = () => this.signal(request);
+    socket.onerror = () => this.events.error('connection');
+    socket.onclose = () => {
+      clearTimeout(this.socketTimer);
+      if (!this.closed) this.events.closed();
+    };
+    socket.onmessage = event => {
+      const message = JSON.parse(event.data);
+      if (message.type === 'joined') {
+        clearTimeout(this.socketTimer);
+        this.id = message.id;
+        this.host = message.host;
+        this.slot = message.slot;
+      } else if (message.type === 'room') {
+        this.update(message);
+      } else if (message.type === 'signal') {
+        const link = this.links.get(message.from) || this.incoming(message.from);
+        if (link) {
+          link.negotiation = link.negotiation
+            .then(() => this.accept(link, message.signal))
+            .catch(() => this.drop(link.id, 'direct'));
+        }
+      } else if (message.type === 'error') {
+        clearTimeout(this.socketTimer);
+        this.events.error(message.reason);
+      } else if (message.type === 'closed') {
+        this.events.error(message.reason);
+      }
+    };
+  }
+
+  get isHost() { return this.id === this.host; }
+
+  signal(message) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  update(message) {
+    this.room = message;
+    const players = new Set(message.players.map(player => player.id));
+    for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);
+    if (this.isHost && !message.locked) {
+      for (const player of message.players) {
+        if (player.id !== this.id && !this.links.has(player.id)) this.offer(player.id);
+      }
+    }
+    this.events.room(message);
+  }
+
+  incoming(id) {
+    if (this.isHost || id !== this.host) return null;
+    const link = this.makeLink(id);
+    link.pc.ondatachannel = event => this.attach(link, event.channel);
+    return link;
+  }
+
+  makeLink(id) {
+    const pc = new RTCPeerConnection(ICE);
+    const link = {id, pc, pending: [], negotiation: Promise.resolve()};
+    this.links.set(id, link);
+    link.timer = setTimeout(() => this.drop(id, 'direct'), DIRECT_TIMEOUT);
+    pc.onicecandidate = event => {
+      if (event.candidate) {
+        this.signal({type: 'signal', to: id,
+          signal: {...event.candidate.toJSON(), type: 'candidate'}});
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') this.drop(id, 'direct');
+    };
+    return link;
+  }
+
+  offer(id) {
+    const link = this.makeLink(id);
+    this.attach(link, link.pc.createDataChannel('goal3'));
+    link.negotiation = this.describe(link).catch(() => this.drop(id, 'direct'));
+  }
+
+  async describe(link) {
+    await link.pc.setLocalDescription();
+    this.signal({type: 'signal', to: link.id, signal: link.pc.localDescription.toJSON()});
+  }
+
+  async accept(link, signal) {
+    const {pc} = link;
+    if (signal.type === 'candidate') {
+      const {type, ...candidate} = signal;
+      if (pc.remoteDescription) await pc.addIceCandidate(candidate);
+      else link.pending.push(candidate);
+      return;
+    }
+    await pc.setRemoteDescription(signal);
+    for (const candidate of link.pending.splice(0)) await pc.addIceCandidate(candidate);
+    if (signal.type === 'offer') await this.describe(link);
+  }
+
+  attach(link, channel) {
+    if (channel.label !== 'goal3' || link.channel) { channel.close(); return; }
+    link.channel = channel;
+    channel.binaryType = 'arraybuffer';
+    channel.onopen = () => {
+      clearTimeout(link.timer);
+      this.events.peer(link.id, true);
+    };
+    channel.onmessage = event => this.events.data(link.id, event.data);
+    channel.onclose = () => this.drop(link.id);
+    channel.onerror = () => this.drop(link.id, 'direct');
+  }
+
+  send(id, data) {
+    const link = this.links.get(id);
+    const channel = link?.channel;
+    if (channel?.readyState !== 'open') return false;
+    if (channel.bufferedAmount > MAX_BUFFER) {
+      this.drop(id, 'slow');
+      return false;
+    }
+    try { channel.send(data); return true; }
+    catch { this.drop(id, 'direct'); return false; }
+  }
+
+  drop(id, error) {
+    const link = this.links.get(id);
+    if (!link) return;
+    this.links.delete(id);
+    clearTimeout(link.timer);
+    link.channel?.close();
+    link.pc.close();
+    if (!this.closed) this.events.peer(id, false, error);
+  }
+
+  close() {
+    this.closed = true;
+    clearTimeout(this.socketTimer);
+    for (const id of this.links.keys()) this.drop(id);
+    this.socket?.close();
+  }
+}

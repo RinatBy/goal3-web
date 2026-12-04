@@ -1,0 +1,20 @@
+[Unit]
+Description=Goal 3 browser room signaling
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/goal3-p2p
+ExecStart=/opt/goal3-node/bin/node /opt/goal3-p2p/signal.cjs
+Environment=NODE_PATH=/opt/goal3-web/node_modules
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=96M
+CPUQuota=10%
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
