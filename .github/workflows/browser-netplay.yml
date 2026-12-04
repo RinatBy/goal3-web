@@ -1,0 +1,20 @@
+name: Build browser netplay
+on:
+  push:
+    branches: [browser-netplay]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile twelve-port NES core
+        run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:3.1.74 bash p2p/core/build.sh /src/_p2p
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-netplay
+          path: _p2p
+          if-no-files-found: error
