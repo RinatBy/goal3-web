@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {once} from 'node:events';
+import {createServer} from 'node:http';
 import {chromium} from 'playwright';
 import signal from './signal.cjs';
 import {makeProbeRom} from './core/probe-rom.mjs';
@@ -17,30 +18,44 @@ const files = [
   'index.html', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'style.css',
   'goal3-core.mjs', 'goal3-core.wasm'
 ];
+const web = createServer(async (req, res) => {
+  const file = new URL(req.url, site).pathname.slice(1) || 'index.html';
+  if (!files.includes(file)) { res.writeHead(404).end(); return; }
+  try {
+    let body = await readFile(resolve(webroot, file));
+    if (file === 'index.html') {
+      const ws = 'ws://127.0.0.1:' + server.http.address().port + '/ws';
+      body = body.toString().replace('wss://goal3-api.uplay2.ru/p2p/ws', ws);
+    }
+    if (file === 'game-core.mjs') body = body.toString().replace(/const ROM_SHA256 = '[a-f0-9]+'/,
+      "const ROM_SHA256 = '" + digest + "'");
+    res.writeHead(200, {'Content-Type': mime[file.split('.').at(-1)]}).end(body);
+  } catch {
+    res.writeHead(500).end();
+  }
+});
 let browser;
+let pages = [];
+const diagnostics = [];
 try {
   server.http.listen(0, '127.0.0.1');
   await once(server.http, 'listening');
-  const ws = 'ws://127.0.0.1:' + server.http.address().port + '/ws';
+  web.listen(8095, '127.0.0.1');
+  await once(web, 'listening');
   browser = await chromium.launch();
-  const pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  pages = await Promise.all([browser.newPage(), browser.newPage()]);
   const errors = [];
   const transfers = new Map();
   for (const page of pages) {
     page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' || message.type() === 'warning') diagnostics.push(message.text());
+    });
+    page.on('requestfailed', request => diagnostics.push(request.failure()?.errorText));
     page.on('response', response => {
       if (response.url().endsWith('/rom/' + digest) && response.status() === 200) {
         transfers.set(page, (transfers.get(page) || 0) + 1);
       }
-    });
-    await page.route(site + '**', async route => {
-      const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-      if (!files.includes(file)) { await route.fulfill({status: 404}); return; }
-      let body = await readFile(resolve(webroot, file));
-      if (file === 'index.html') body = body.toString().replace('wss://goal3-api.uplay2.ru/p2p/ws', ws);
-      if (file === 'game-core.mjs') body = body.toString().replace(/const ROM_SHA256 = '[a-f0-9]+'/,
-        "const ROM_SHA256 = '" + digest + "'");
-      await route.fulfill({status: 200, contentType: mime[file.split('.').at(-1)], body});
     });
     await page.goto(site);
   }
@@ -71,7 +86,12 @@ try {
   assert.equal(await host.locator('#match').isVisible(), true);
   assert.deepEqual(errors, []);
   console.log('Two Chromium pages joined by code, synchronized, and kept playing after signaling stopped.');
+} catch (error) {
+  console.error('Browser diagnostics:', diagnostics);
+  console.error('Room statuses:', await Promise.all(pages.map(page => page.locator('#status').textContent({timeout: 2000}).catch(() => ''))));
+  throw error;
 } finally {
   await browser?.close();
+  web.close();
   if (server.http.listening) await server.close();
 }

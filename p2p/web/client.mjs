@@ -277,6 +277,7 @@ async function prepareGame() {
     updateRoom();
   } catch (error) {
     if (room === currentRoom) {
+      console.warn('Cartridge setup failed', error);
       status(error.message === 'core' ? 'core' : 'badRom');
       $('retry').hidden = false;
     }
