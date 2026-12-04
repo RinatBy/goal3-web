@@ -2,22 +2,13 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {makeProbeRom} from './probe-rom.mjs';
 
 const dir = resolve(process.argv[2] || '_p2p');
 const {default: makeCore} = await import(pathToFileURL(resolve(dir, 'goal3-core.mjs')));
 const wasmBinary = readFileSync(resolve(dir, 'goal3-core.wasm'));
 
-// Original test cartridge. Latch pads, then save the A bits read from $4016/$4017.
-const probe = Buffer.alloc(16 + 32768 + 8192);
-probe.set([0x4e, 0x45, 0x53, 0x1a, 2, 1, 0, 0, 0, 0, 0, 0xc0, 0, 0x21], 0);
-probe.set([
-  0x78, 0xd8, 0xa2, 0xff, 0x9a,
-  0xa9, 0x01, 0x8d, 0x16, 0x40, 0xa9, 0x00, 0x8d, 0x16, 0x40,
-  0xad, 0x16, 0x40, 0x29, 0x3f, 0x85, 0x20,
-  0xad, 0x17, 0x40, 0x29, 0x3f, 0x85, 0x21,
-  0x4c, 0x05, 0x80
-], 16);
-probe.set([0, 0x80, 0, 0x80, 0, 0x80], 16 + 32768 - 6);
+const probe = makeProbeRom();
 
 async function setup(rom) {
   let geometry;

@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {once} from 'node:events';
+import {chromium} from 'playwright';
+import signal from './signal.cjs';
+import {makeProbeRom} from './core/probe-rom.mjs';
+
+const rom = makeProbeRom();
+const digest = createHash('sha256').update(rom).digest('hex');
+const server = signal.createSignalingServer({origins: ['http://127.0.0.1:8095']});
+const site = 'http://127.0.0.1:8095/';
+const webroot = resolve(process.argv[2] || '_p2p');
+const mime = {html: 'text/html', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm'};
+const files = [
+  'index.html', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'style.css',
+  'goal3-core.mjs', 'goal3-core.wasm'
+];
+let browser;
+try {
+  server.http.listen(0, '127.0.0.1');
+  await once(server.http, 'listening');
+  const ws = 'ws://127.0.0.1:' + server.http.address().port + '/ws';
+  browser = await chromium.launch();
+  const pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  const errors = [];
+  for (const page of pages) {
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route(site + '**', async route => {
+      const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+      if (!files.includes(file)) { await route.fulfill({status: 404}); return; }
+      let body = await readFile(resolve(webroot, file));
+      if (file === 'index.html') body = body.toString().replace('wss://goal3-api.uplay2.ru/p2p/ws', ws);
+      if (file === 'game-core.mjs') body = body.toString().replace(/const ROM_SHA256 = '[a-f0-9]+'/,
+        "const ROM_SHA256 = '" + digest + "'");
+      await route.fulfill({status: 200, contentType: mime[file.split('.').at(-1)], body});
+    });
+    await page.goto(site);
+  }
+  const [host, guest] = pages;
+  await host.locator('#create').click();
+  await host.locator('#roomcode').waitFor();
+  const code = await host.locator('#roomcode').textContent();
+  await guest.locator('#code').fill(code);
+  await guest.locator('#join').click();
+  await guest.locator('#roomcode').waitFor();
+  assert.equal(await guest.locator('#roomcode').textContent(), code);
+  for (const page of pages) {
+    await page.locator('#rom').setInputFiles({name: 'probe.nesm', mimeType: 'application/octet-stream', buffer: rom});
+  }
+  await host.locator('#start').click({timeout: 20000});
+  for (const page of pages) await page.waitForFunction(() => {
+    const canvas = document.querySelector('#screen');
+    return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
+  });
+  // The host and guest pass at least two checksum boundaries, including after signaling goes away.
+  await server.close();
+  await guest.evaluate(() => new Promise(resolve => setTimeout(resolve, 4500)));
+  assert.equal(await guest.locator('#match').isVisible(), true);
+  assert.equal(await host.locator('#match').isVisible(), true);
+  assert.deepEqual(errors, []);
+  console.log('Two Chromium pages joined by code, synchronized, and kept playing after signaling stopped.');
+} finally {
+  await browser?.close();
+  if (server.http.listening) await server.close();
+}
