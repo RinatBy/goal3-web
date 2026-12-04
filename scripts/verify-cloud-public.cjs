@@ -39,9 +39,16 @@ async function checkControl(){
  await get(api+'api/health',async response=>{const health=await response.json();assert.equal(health.ok,true);assert.equal(health.maxPlayers,12);});
  await checkControl();
  if(!process.argv.includes('--api-only')){
-  await get(site+'/',async response=>assert.match(await response.text(),/name="goal3-api" content="https:\/\/goal3-api\.uplay2\.ru\/cloud\/"/));
-  await get(site+'/client.js',async response=>assert.match(await response.text(),/new URL\(path,apiBase\)/));
-  await get(site+'/jsmpeg.min.js',async response=>assert.match(await response.text(),/JSMpeg/));
+  const html=await get(site+'/',async response=>{
+   const text=await response.text();
+   assert.match(text,/name="goal3-api" content="https:\/\/goal3-api\.uplay2\.ru\/cloud\/"/);
+   assert.match(text,/src="client\.[a-f0-9]{12}\.js"/);
+   return text;
+  });
+  const client=html.match(/src="(client\.[a-f0-9]{12}\.js)"/)[1];
+  const decoder=html.match(/src="(jsmpeg\.min\.[a-f0-9]{12}\.js)"/)[1];
+  await get(site+'/'+client,async response=>assert.match(await response.text(),/new URL\(path,apiBase\)/));
+  await get(site+'/'+decoder,async response=>assert.match(await response.text(),/JSMpeg/));
  }
  console.log('Direct VDS health and browser-origin WebSocket passed. No room created and no game input sent.');
 })().catch(error=>{console.error(error);process.exitCode=1;});
