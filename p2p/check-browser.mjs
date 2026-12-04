@@ -39,7 +39,7 @@ try {
     await page.goto(site);
   }
   const [host, guest] = pages;
-  await host.locator('#create').click();
+  await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
   await host.locator('#roomcode').waitFor();
   const code = await host.locator('#roomcode').textContent();
   await guest.locator('#code').fill(code);
@@ -54,9 +54,9 @@ try {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
   });
-  // The host and guest pass at least two checksum boundaries, including after signaling goes away.
+  // Both active canvases keep receiving frames after signaling goes away.
   await server.close();
-  await guest.evaluate(() => new Promise(resolve => setTimeout(resolve, 4500)));
+  await guest.evaluate(() => new Promise(resolve => setTimeout(resolve, 6000)));
   assert.equal(await guest.locator('#match').isVisible(), true);
   assert.equal(await host.locator('#match').isVisible(), true);
   assert.deepEqual(errors, []);

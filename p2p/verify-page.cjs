@@ -18,7 +18,10 @@ async function get(path) {
       assert.match(html, /wss:\/\/goal3-api\.uplay2\.ru\/p2p\/ws/);
       const script = html.match(/src="(assets\/[a-f0-9]{16}\/client\.mjs)"/)?.[1];
       assert.ok(script, 'Missing content-addressed browser entry point');
-      assert.match(await (await get(script)).text(), /PeerRoom/);
+      const client = await (await get(script)).text();
+      assert.match(client, /PeerRoom/);
+      assert.match(client, /\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443/);
+      assert.doesNotMatch(client, /\uFFFD/);
       const wasm = await get(script.replace('client.mjs', 'goal3-core.wasm'));
       assert.match(wasm.headers.get('content-type'), /application\/wasm/);
       const bytes = Buffer.from(await wasm.arrayBuffer());
