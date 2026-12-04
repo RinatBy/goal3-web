@@ -39,6 +39,14 @@ Browser console access is restored. The exact private H7 executable and ROM have
 
 The VDS has one CPU and 2 GiB RAM. Its Wine prefix uses a private disk-backed directory, not the 1536 MiB tmpfs used in CI. The build used a separate resource-limited builder, which was stopped after building. Existing game services remained running.
 
-The experimental worker is built with Dockerfile.worker after building goal3-cloud-probe. It uses one shared MPEG1/MP2 encoder and WebSocket fan-out, with independent input masks for twelve browser seats. The supplied Windows program remains in a container with --network none. aiohttp exposes only a Unix socket to nginx; Wine, X11, PulseAudio and Docker have no public listeners. The native bridge validates 96 unique scan codes and releases stale inputs. A room stops its game after 30 seconds without players.
+The experimental worker is built with Dockerfile.worker after building goal3-cloud-probe. It uses one shared MPEG1/MP2 encoder and WebSocket fan-out, with independent input masks for twelve browser seats. The supplied Windows program remains in a container with --network none. aiohttp exposes only a Unix socket to nginx; Wine, X11, PulseAudio and Docker have no public listeners. The native bridge validates 96 unique Win32 (virtual key, extended flag) pairs and releases stale inputs. Virtual-key events are necessary because Wine's X11 keyboard map has no scan codes for several otherwise valid keys. F13-F15 are replaced with LCtrl, RCtrl and Escape in the private mapping. A room stops its game after 30 seconds without players; a create request first closes an empty old room.
+
+For the resource-limited VDS, the worker renders at native scale and explicitly encodes25fps with independent I-frames, instead of a predictive stream. The latter showed decoding errors during the actual browser test. The test records must remain private and must not enter the repository. CPU quota is0.8 with low CPU shares128, memory cap640MiB. A measured0.65CPU quota throttled all20 scheduling periods in a2-second sample and caused audible slowdown. Do not remove resource limits or raise these blindly on this shared game server.
+
+The unit supports readonly source/native bind mounts for incremental testing. Build the bridge artifact before starting this unit (the image build still includes the same executable):
+
+    docker buildx build --builder goal3-build -f /opt/goal3-cloud/Worker.Dockerfile --target bridge-artifact --output type=local,dest=/opt/goal3-cloud/native /opt/goal3-cloud/cloud
+
+Native artifacts, ROM and Wine prefix are private VDS files. Only source text belongs in cloud-host. No public frontend promotion is implied by a branch commit.
 
 goal3-cloud.service and nginx-cloud.conf describe the VDS deployment. The /cloud/ preview must pass actual video, audio and input checks before replacing the published local-host UI. Six and twelve human players and latency under real network conditions remain unverified.

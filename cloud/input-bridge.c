@@ -28,8 +28,9 @@ static int send_key(unsigned index, int down) {
     INPUT event;
     ZeroMemory(&event, sizeof(event));
     event.type = INPUT_KEYBOARD;
+    event.ki.wVk = virtual_keys[index];
     event.ki.wScan = (WORD)MapVirtualKeyA(virtual_keys[index], MAPVK_VK_TO_VSC);
-    event.ki.dwFlags = KEYEVENTF_SCANCODE | (extended_keys[index] ? KEYEVENTF_EXTENDEDKEY : 0)
+    event.ki.dwFlags = (extended_keys[index] ? KEYEVENTF_EXTENDEDKEY : 0)
                       | (down ? 0 : KEYEVENTF_KEYUP);
     return SendInput(1, &event, sizeof(event)) == 1;
 }
@@ -40,11 +41,11 @@ int main(int argc, char **argv) {
     unsigned i, j;
     DWORD geometry_stamp = 0;
     for (i = 0; i < 96; i++) {
-        scans[i] = MapVirtualKeyA(virtual_keys[i], MAPVK_VK_TO_VSC) | (extended_keys[i] << 16);
+        scans[i] = virtual_keys[i] | (extended_keys[i] << 16);
         if (!(scans[i] & 0xffff)) return 2;
         for (j = 0; j < i; j++) if (scans[j] == scans[i]) return 3;
     }
-    printf("INPUT=%u; unique scan codes=96\n", (unsigned)sizeof(INPUT));
+    printf("INPUT=%u; unique Win32 keys=96\n", (unsigned)sizeof(INPUT));
     fflush(stdout);
     if (argc > 1 && strcmp(argv[1], "--validate") == 0) return sizeof(INPUT) == 28 ? 0 : 4;
     while (GetFileAttributesA("Z:\\tmp\\goal3-stop") == INVALID_FILE_ATTRIBUTES) {

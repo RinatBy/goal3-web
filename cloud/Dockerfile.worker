@@ -3,6 +3,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc-mingw-w64-i
 COPY input-bridge.c keymap.h /src/
 RUN i686-w64-mingw32-gcc -O2 -Wall -Wextra -Werror /src/input-bridge.c -o /input-bridge.exe -luser32
 
+FROM scratch AS bridge-artifact
+COPY --from=bridge /input-bridge.exe /input-bridge.exe
+
 FROM goal3-cloud-probe AS worker
 USER root
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils python3-aiohttp && rm -rf /var/lib/apt/lists/*

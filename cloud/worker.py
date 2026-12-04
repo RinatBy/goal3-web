@@ -101,8 +101,8 @@ class Room:
             (runtime / 'pgconfig/goal_3_test_002f3.nes.cfg').write_text('\n'.join(override) + '\n')
             # Mednafen uses the executable directory as its private base directory.
             await self.spawn(['wine', executable, '-video.fs', '0', '-video.driver', 'sdl',
-                              '-sound', '1', '-sound.rate', '44100', '-nes.xscale', '2',
-                              '-nes.yscale', '2', 'goal_3_test_002f3.nesm'], 'game', cwd=runtime)
+                              '-sound', '1', '-sound.rate', '44100', '-nes.xscale', '1',
+                              '-nes.yscale', '1', 'goal_3_test_002f3.nesm'], 'game', cwd=runtime)
             await self.spawn(['wine', ROOT / 'input-bridge.exe'], 'bridge')
             geometry = None
             for _ in range(200):
@@ -120,11 +120,12 @@ class Room:
             x, y, width, height = geometry
             encoder = await self.spawn([
                 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'warning',
-                '-thread_queue_size', '64', '-f', 'x11grab', '-framerate', '30',
+                '-thread_queue_size', '32', '-f', 'x11grab', '-framerate', '25',
                 '-video_size', f'{width}x{height}', '-draw_mouse', '0', '-i', f':99.0+{x},{y}',
-                '-thread_queue_size', '64', '-f', 'pulse', '-fragment_size', '1024', '-i', 'goal3.monitor',
+                '-thread_queue_size', '32', '-f', 'pulse', '-fragment_size', '4096', '-i', 'goal3.monitor',
                 '-map', '0:v:0', '-map', '1:a:0', '-vf', 'scale=512:224:flags=neighbor',
-                '-c:v', 'mpeg1video', '-b:v', '1200k', '-g', '15', '-bf', '0', '-threads', '1',
+                '-c:v', 'mpeg1video', '-r', '25', '-fps_mode', 'cfr', '-pix_fmt', 'yuv420p',
+                '-b:v', '1200k', '-g', '1', '-bf', '0', '-threads', '1',
                 '-c:a', 'mp2', '-b:a', '128k', '-ar', '44100', '-ac', '2',
                 '-f', 'mpegts', '-muxdelay', '.001', '-flush_packets', '1', 'pipe:1'], 'encoder', pipe=True)
             self.tasks.append(asyncio.create_task(self.pump(encoder)))
@@ -213,6 +214,8 @@ class Worker:
                 raise ValueError('Expected join message')
             create = message.get('type') == 'create'
             if create:
+                if self.room and not self.room.players:
+                    await self.room.stop()
                 if self.room or time.monotonic() - self.last_create < 10:
                     raise ValueError('The server is busy. Join the existing room or try again shortly.')
                 self.last_create = time.monotonic()
