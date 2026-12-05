@@ -30,7 +30,7 @@ jobs:
       - name: Compile twelve-port NES core
         run: docker run --rm -v "$PWD:/src" -w /src emscripten/emsdk:3.1.74 bash p2p/core/build.sh /src/_p2p
       - run: node p2p/core/check.mjs
-      - run: cp p2p/web/* _p2p/ && cp cloud/web/style.css _p2p/
+      - run: cp p2p/web/* _p2p/
       - run: node p2p/package-page.cjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

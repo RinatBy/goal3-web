@@ -9,41 +9,63 @@
 </head>
 <body>
 <main>
-  <header><h1>Goal 3 <em>Online</em></h1></header>
+  <header class="masthead"><h1>Goal 3 <em>Online</em></h1></header>
   <section id="home" class="panel">
     <label><span data-text="name"></span><input id="name" maxlength="24" autocomplete="nickname"></label>
-    <div class="actions"><button id="create" class="primary" data-text="create"></button></div>
-    <form id="join-form" class="join">
-      <label><span data-text="room-code"></span><input id="code" maxlength="8" autocapitalize="characters" required></label>
-      <button id="join" data-text="join"></button>
-    </form>
+    <div class="entry-actions">
+      <button id="create" class="primary" data-text="create"></button>
+      <form id="join-form" class="join">
+        <label><span data-text="room-code"></span><input id="code" maxlength="8" autocapitalize="characters" required></label>
+        <button id="join" data-text="join"></button>
+      </form>
+    </div>
   </section>
   <section id="room" hidden>
     <div class="roomline">
       <strong><span data-text="room"></span> <span id="roomcode"></span></strong>
       <span id="seat"></span>
-      <button id="invite" data-text="invite"></button>
-      <button id="leave" data-text="leave"></button>
+      <div class="room-actions">
+        <button id="invite" data-text="invite"></button>
+        <button id="leave" data-text="leave"></button>
+      </div>
     </div>
     <div id="lobby" class="panel">
-      <button id="retry" data-text="retry" hidden></button>
       <div id="players" class="players"></div>
-      <button id="start" class="primary" data-text="start" hidden disabled></button>
+      <div class="lobby-actions">
+        <button id="retry" data-text="retry" hidden></button>
+        <button id="start" class="primary" data-text="start" hidden disabled></button>
+      </div>
     </div>
     <div id="match" hidden>
       <div class="screen"><canvas id="screen" width="256" height="240" tabindex="0"></canvas></div>
       <div class="toolbar">
         <button id="sound" data-text="sound"></button>
         <button id="fullscreen" data-text="fullscreen"></button>
-        <span data-text="controls"></span>
       </div>
+      <ul class="keyboard-guide" aria-label="Управление с клавиатуры">
+        <li><kbd aria-label="Стрелки">↑ ↓ ← →</kbd><span>Движение</span></li>
+        <li><kbd>Z</kbd><span>A</span></li>
+        <li><kbd>X</kbd><span>B</span></li>
+        <li><kbd>Enter</kbd><span>START</span></li>
+        <li><kbd>Shift</kbd><span>SELECT</span></li>
+      </ul>
       <div class="touch">
         <div class="dpad">
-          <button data-bit="1" class="up">&#9650;</button><button data-bit="4" class="left">&#9664;</button>
-          <button data-bit="2" class="down">&#9660;</button><button data-bit="8" class="right">&#9654;</button>
+          <button data-bit="1" class="up" aria-label="Вверх">↑</button>
+          <button data-bit="4" class="left" aria-label="Влево">←</button>
+          <button data-bit="2" class="down" aria-label="Вниз">↓</button>
+          <button data-bit="8" class="right" aria-label="Вправо">→</button>
         </div>
-        <div class="middle"><button data-bit="128">SELECT</button><button data-bit="64">START</button></div>
-        <div class="ab"><button data-bit="32">B</button><button data-bit="16">A</button></div>
+        <div class="game-buttons">
+          <div class="middle">
+            <button data-bit="128">SELECT</button>
+            <button data-bit="64">START</button>
+          </div>
+          <div class="ab">
+            <button data-bit="32">B</button>
+            <button data-bit="16">A</button>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -51,7 +73,8 @@
   <footer>
     FCEUmm Mod &middot; <a href="Copying">GPLv2</a> &middot;
     <a href="fceumm-mod-source.tar.gz">Source</a> &middot;
-    <a href="bridge.c">Browser bridge</a> &middot; <a href="build.sh">Build</a>
+    <a href="bridge.c">Browser bridge</a> &middot; <a href="build.sh">Build</a> &middot;
+    <a href="https://gamesdb.launchbox-app.com/games/images/24177-kunio-kun-no-nekketsu-soccer-league">Обои</a>
   </footer>
 </main>
 <script type="module" src="client.mjs"></script>

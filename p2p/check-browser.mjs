@@ -60,9 +60,13 @@ try {
     await page.goto(site);
   }
   const [host, guest] = pages;
+  await guest.setViewportSize({width: 360, height: 740});
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
   assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
+  const players = await host.locator('#players').boundingBox();
+  const start = await host.locator('#start').boundingBox();
+  assert.ok(start.y - (players.y + players.height) >= 16, 'Separate the player cards from Start');
   await host.locator('#start').click({timeout: 10000});
   await host.waitForFunction(() => {
     const canvas = document.querySelector('#screen');
@@ -85,6 +89,12 @@ try {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
   });
+  const guide = guest.getByRole('list', {name: 'Управление с клавиатуры'});
+  assert.equal(await guide.isVisible(), true);
+  assert.deepEqual(await guide.locator('kbd').allTextContents(), ['↑ ↓ ← →', 'Z', 'X', 'Enter', 'Shift']);
+  assert.deepEqual(await guide.locator('span').allTextContents(), ['Движение', 'A', 'B', 'START', 'SELECT']);
+  const fitsMobile = await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  assert.ok(fitsMobile, 'Match controls fit a narrow mobile viewport');
   // Both active canvases keep receiving frames after signaling goes away.
   await server.close();
   await guest.evaluate(() => new Promise(resolve => setTimeout(resolve, 6000)));

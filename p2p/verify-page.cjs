@@ -18,6 +18,9 @@ async function get(path) {
       assert.match(html, /wss:\/\/goal3-api\.uplay2\.ru\/p2p\/ws/);
       const script = html.match(/src="(assets\/[a-f0-9]{16}\/client\.mjs)"/)?.[1];
       assert.ok(script, 'Missing content-addressed browser entry point');
+      assert.match(html, /class="keyboard-guide"/);
+      const style = await (await get(script.replace('client.mjs', 'style.css'))).text();
+      assert.match(style, /\.lobby-actions:has\(button:not\(\[hidden\]\)\)/);
       const client = await (await get(script)).text();
       assert.match(client, /PeerRoom/);
       assert.match(client, /\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443/);
