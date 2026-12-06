@@ -165,9 +165,19 @@ try {
   await guest.waitForFunction(count => window.testMatch.draws >= count + 5, draws);
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await guest.locator('#roomcode').textContent(), code);
-  await guest.evaluate(() => { window.testMatch.blockAnimation = true; });
-  await guest.getByText('Матч продолжен.', {exact: true}).waitFor({state: 'hidden'});
-  await guest.evaluate(() => { window.testMatch.blockAnimation = false; });
+  await guest.evaluate(() => {
+    window.testMatch.blockAnimation = true;
+    const status = document.getElementById('status');
+    const observer = new MutationObserver(() => {
+      if (status.textContent === 'Синхронизируем матч…') {
+        window.testMatch.blockAnimation = false;
+        window.testMatch.caughtUpAfterStall = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(status, {childList: true});
+  });
+  await guest.waitForFunction(() => window.testMatch.caughtUpAfterStall, null, {polling: 50});
   await guest.getByText('Матч продолжен.', {exact: true}).waitFor();
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await host.locator('#match-notice').isVisible(), false);

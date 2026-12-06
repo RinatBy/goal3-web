@@ -113,7 +113,7 @@ function updateRoom() {
       state.dataset.reconnectAt = player.reconnectAt;
     } else if (player.id === room.id) {
       state.textContent = label[game ? 'ready' : 'needsRom'];
-    } else if (room.isHost && awayGuests.has(player.id)) {
+    } else if (running && room.isHost && awayGuests.has(player.id)) {
       state.textContent = label.away;
     } else if (room.isHost) {
       state.textContent = label[ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining')];
@@ -203,7 +203,10 @@ function enter(type) {
     peer(id, open, error) {
       if (open) {
         connected.add(id);
-        if (!room.isHost && game) room.send(id, control('ready'));
+        if (!room.isHost) {
+          if (game) room.send(id, control('ready'));
+          if (document.hidden) updateGuestVisibility();
+        }
       } else {
         connected.delete(id);
         ready.delete(id);
@@ -250,6 +253,7 @@ function beginMatch() {
   const startMessage = JSON.stringify({type: 'start', matchRecovery, guestResync: true});
   start(matchRecovery);
   if (recoverable) checkpoint(performance.now());
+  updateRoom();
   for (const id of connected) if (ready.has(id)) room.send(id, startMessage);
 }
 
@@ -360,9 +364,10 @@ function synchronize() {
 }
 
 function updateGuestPresence(id, request = 0) {
-  if (!running || !recoverable || !ready.has(id) || !connected.has(id)) return;
+  if (!connected.has(id) || (running && !recoverable)) return;
   const guest = {request, frames: null};
   awayGuests.set(id, guest);
+  if (!running) return;
   remote.delete(id);
   const player = room.room.players.find(player => player.id === id);
   if (player) edges[player.slot - 1] = 0;
@@ -422,7 +427,20 @@ function requestGuestSync() {
 }
 
 function updateGuestVisibility() {
-  if (!room || room.isHost || !running || !recoverable || !guestResync) return;
+  if (!room || room.isHost || !connected.has(room.host)) return;
+  if (!running) {
+    if (document.hidden) {
+      guestSync = {request: 0};
+      room.send(room.host, control('away'));
+    } else if (guestSync) {
+      room.send(room.host, control('visible'));
+    }
+    return;
+  }
+  if (!recoverable || !guestResync) {
+    guestSync = null;
+    return;
+  }
   if (document.hidden) {
     if (guestSync?.request === 0) return;
     guestSync = {request: 0};
@@ -475,7 +493,9 @@ function peerData(id, payload) {
         synchronize();
       } else if (data.type === 'away') {
         updateGuestPresence(id);
-      } else if (data.type === 'catchup' && Number.isSafeInteger(data.request) && data.request > 0) {
+      } else if (data.type === 'visible' && !running) {
+        awayGuests.delete(id);
+      } else if (data.type === 'catchup' && running && Number.isSafeInteger(data.request) && data.request > 0) {
         updateGuestPresence(id, data.request);
       } else if (data.type === 'restored' && outgoingState?.id === data.sync) {
         outgoingState.pending.delete(id);
