@@ -78,6 +78,21 @@ EMSCRIPTEN_KEEPALIVE void goal3_frame(const uint8_t *input_masks) {
     }
 }
 
+EMSCRIPTEN_KEEPALIVE size_t goal3_state_size(void) {
+    return loaded ? retro_serialize_size() : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE int goal3_save_state(void *data, size_t size) {
+    return loaded && retro_serialize(data, size);
+}
+
+EMSCRIPTEN_KEEPALIVE int goal3_restore_state(const uint8_t *data, size_t size) {
+    if (!loaded || size < 16 || memcmp(data, "FCS\xff", 4) != 0) return 0;
+    uint32_t payload = (uint32_t)data[4] | ((uint32_t)data[5] << 8) |
+        ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24);
+    return payload == size - 16 && retro_unserialize(data, size);
+}
+
 EMSCRIPTEN_KEEPALIVE double goal3_fps(void) {
     struct retro_system_av_info info;
     retro_get_system_av_info(&info);
