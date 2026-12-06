@@ -9,20 +9,21 @@ export class PeerRoom {
     this.links = new Map();
   }
 
-  connect(request) {
+  connect(request, timeout = 10000) {
     const socket = new WebSocket(this.url);
     this.socket = socket;
     this.socketTimer = setTimeout(() => {
       this.events.error('connection');
       socket.close();
-    }, 10000);
+    }, timeout);
     socket.onopen = () => this.signal(request);
-    socket.onerror = () => this.events.error('connection');
+    socket.onerror = () => { if (!this.closed) this.events.error('connection'); };
     socket.onclose = () => {
       clearTimeout(this.socketTimer);
       if (!this.closed) this.events.closed();
     };
     socket.onmessage = event => {
+      if (this.closed) return;
       const message = JSON.parse(event.data);
       if (message.type === 'joined') {
         clearTimeout(this.socketTimer);
@@ -30,6 +31,7 @@ export class PeerRoom {
         this.host = message.host;
         this.slot = message.slot;
         this.romTicket = message.romTicket;
+        this.resumeToken = message.resumeToken;
       } else if (message.type === 'room') {
         this.update(message);
       } else if (message.type === 'signal') {
@@ -55,12 +57,17 @@ export class PeerRoom {
   }
 
   update(message) {
+    const now = performance.now();
+    for (const player of message.players) {
+      if (Number.isFinite(player.reconnectMs)) player.reconnectAt = now + player.reconnectMs;
+    }
     this.room = message;
-    const players = new Set(message.players.map(player => player.id));
+    const players = new Set(message.players.filter(player => player.reconnectAt === undefined)
+      .map(player => player.id));
     for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);
     if (this.isHost && !message.locked) {
       for (const player of message.players) {
-        if (player.id !== this.id && !this.links.has(player.id)) this.offer(player.id);
+        if (player.id !== this.id && players.has(player.id) && !this.links.has(player.id)) this.offer(player.id);
       }
     }
     this.events.room(message);

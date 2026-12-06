@@ -5,7 +5,7 @@ const {createHash} = require('node:crypto');
 const {WebSocket} = require('ws');
 const {createSignalingServer} = require('./signal.cjs');
 
-async function verify(url, origin, romVersion) {
+async function verify(url, origin, romVersion, reconnectMs = 0) {
   const sockets = [];
   function peer() {
     const ws = new WebSocket(url, {origin, handshakeTimeout: 8000});
@@ -71,6 +71,77 @@ async function verify(url, origin, romVersion) {
     assert.ok(host.inbox.every(value => value.type !== 'input'));
     host.ws.close();
     assert.equal((await message(guests[0], 'closed')).reason, 'host-left');
+    if (reconnectMs) await verifyReconnect();
+
+    async function verifyReconnect() {
+      async function connect(data) {
+        const client = peer();
+        await client.open;
+        client.send(data);
+        return client;
+      }
+      const owner = await connect({type: 'create', reconnect: true, name: 'Owner'});
+      const {id: hostId, code, resumeToken: hostToken} = await message(owner, 'joined');
+      const guest = await connect({type: 'join', reconnect: true, code, name: 'Guest'});
+      const {id: guestId, resumeToken: guestToken} = await message(guest, 'joined');
+      assert.match(hostToken, /^[\w-]{43}$/);
+      assert.match(guestToken, /^[\w-]{43}$/);
+      assert.notEqual(hostToken, guestToken);
+      const roster = await message(owner, 'room', value => value.players.length === 2);
+      assert.ok(roster.players.every(member => !('resumeToken' in member)));
+      const active = await connect({type: 'resume', code, token: guestToken});
+      assert.equal((await message(active, 'error')).reason, 'resume-active');
+
+      guest.ws.close();
+      const waiting = await message(owner, 'room', value => value.players[1]?.reconnectMs > 0);
+      assert.equal(waiting.players[1].name, 'Guest');
+      assert.ok(waiting.players[1].reconnectMs <= reconnectMs);
+      owner.send({type: 'lock', players: [hostId, guestId]});
+      assert.equal((await message(owner, 'error')).reason, 'players-changed');
+      const other = await connect({type: 'join', reconnect: true, code});
+      assert.equal((await message(other, 'joined')).slot, 3);
+
+      const invalid = await connect({type: 'resume', code, token: 'A'.repeat(43)});
+      assert.equal((await message(invalid, 'error')).reason, 'resume-expired');
+      const back = await connect({type: 'resume', code, token: guestToken});
+      const joined = await message(back, 'joined');
+      assert.equal(joined.code, code);
+      assert.equal(joined.slot, 2);
+      assert.notEqual(joined.id, guestId);
+
+      owner.ws.close();
+      await message(back, 'room', value => value.players[0]?.reconnectMs > 0);
+      const ownerBack = await connect({type: 'resume', code, token: hostToken});
+      const resumed = await message(ownerBack, 'joined');
+      assert.deepEqual([resumed.code, resumed.slot, resumed.host], [code, 1, resumed.id]);
+      await message(back, 'room', value => value.host === resumed.id &&
+        value.players.every(member => member.reconnectMs === undefined));
+
+      back.ws.close();
+      await message(ownerBack, 'room', value => value.players.some(member =>
+        member.slot === 2 && member.reconnectMs > 0));
+      await message(ownerBack, 'room', value => !value.players.some(member => member.slot === 2));
+      const expired = await connect({type: 'resume', code, token: guestToken});
+      assert.equal((await message(expired, 'error')).reason, 'resume-expired');
+      const replacement = await connect({type: 'join', code});
+      assert.equal((await message(replacement, 'joined')).slot, 2);
+      other.send({type: 'leave'});
+      await message(ownerBack, 'room', value => value.host === resumed.id &&
+        !value.players.some(member => member.slot === 3));
+      ownerBack.send({type: 'leave'});
+      assert.equal((await message(replacement, 'closed')).reason, 'host-left');
+
+      const expiring = await connect({type: 'create', reconnect: true});
+      const {code: expiringCode, resumeToken} = await message(expiring, 'joined');
+      const witness = await connect({type: 'join', code: expiringCode});
+      await message(witness, 'joined');
+      expiring.ws.close();
+      await message(witness, 'room', value => value.players[0]?.reconnectMs > 0);
+      assert.equal((await message(witness, 'closed')).reason, 'host-left');
+      const lateHost = await connect({type: 'resume', code: expiringCode, token: resumeToken});
+      assert.equal((await message(lateHost, 'error')).reason, 'resume-expired');
+      console.log('Lobby reconnect preserved both seats, expired reservations, and separated explicit leave.');
+    }
   } finally {
     for (const ws of sockets) ws.terminate();
   }
@@ -82,12 +153,13 @@ async function verify(url, origin, romVersion) {
     await verify(process.argv[2], origin, process.argv[3]);
   } else {
     const rom = Buffer.from('Synthetic cartridge for testing the authorized download');
-    const server = createSignalingServer({origins: [origin], rom});
+    const reconnectMs = 1800;
+    const server = createSignalingServer({origins: [origin], rom, reconnectMs});
     try {
       server.http.listen(0, '127.0.0.1');
       await once(server.http, 'listening');
       await verify('ws://127.0.0.1:' + server.http.address().port + '/ws', origin,
-        createHash('sha256').update(rom).digest('hex'));
+        createHash('sha256').update(rom).digest('hex'), reconnectMs);
     } finally { await server.close(); }
   }
   console.log('Room code, twelve seats, isolated signals, and host exit passed.');

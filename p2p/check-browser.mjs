@@ -83,6 +83,19 @@ try {
   await guest.locator('#join').click();
   await guest.locator('#roomcode').waitFor();
   assert.equal(await guest.locator('#roomcode').textContent(), code);
+  async function reloadLobby(player, observer, seat) {
+    await Promise.all([
+      observer.locator('.seat.reconnecting').getByText(/Связь потеряна · [0-9]+ с/).waitFor(),
+      player.reload({waitUntil: 'domcontentloaded'})
+    ]);
+    await player.locator('#roomcode').waitFor();
+    assert.equal(await player.locator('#roomcode').textContent(), code);
+    assert.equal(await player.locator('#seat').textContent(), 'Твоё место ' + seat);
+    await observer.locator('.seat.reconnecting').waitFor({state: 'hidden'});
+  }
+  await reloadLobby(guest, host, 2);
+  await reloadLobby(host, guest, 1);
+  console.log('Both browsers returned to the same lobby and seat after reload.');
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
   for (const page of pages) await page.waitForFunction(() => {

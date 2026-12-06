@@ -8,8 +8,10 @@ const CAPACITY = 12;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_LIMIT = 12;
 const HEARTBEAT_MS = 15000;
+const RECONNECT_MS = 45000;
 
-function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = null} = {}) {
+function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = null,
+  reconnectMs = RECONNECT_MS} = {}) {
   const rooms = new Map();
   const romTickets = new Map();
   const allowedOrigins = new Set(origins);
@@ -47,8 +49,10 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       return;
     }
     res.writeHead(200, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
-    res.end(JSON.stringify({ok: true, mode: 'signaling', capacity: CAPACITY, rooms: rooms.size, romVersion}));
+    res.end(JSON.stringify({ok: true, mode: 'signaling', capacity: CAPACITY, rooms: rooms.size, romVersion,
+      lobbyReconnectMs: reconnectMs}));
   });
+  let stopping = false;
   const wss = new WebSocketServer({noServer: true, perMessageDeflate: false, maxPayload: 16384});
   http.on('upgrade', (req, stream, head) => {
     if (req.url !== '/ws' || !allowedOrigins.has(req.headers.origin) || wss.clients.size >= 160) {
@@ -68,7 +72,10 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
   }
 
   function broadcast(room) {
-    const players = [...room.peers.values()].map(({id, name, slot}) => ({id, name, slot}));
+    const now = Date.now();
+    const players = [...room.peers.values()].map(({id, name, slot, reconnectUntil}) => ({
+      id, name, slot, ...(reconnectUntil ? {reconnectMs: Math.max(0, reconnectUntil - now)} : {})
+    }));
     players.sort((left, right) => left.slot - right.slot);
     for (const peer of room.peers.values()) {
       send(peer, {type: 'room', code: room.code, host: room.host.id, players, locked: room.locked});
@@ -85,7 +92,61 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     return room;
   }
 
+  function remove(peer) {
+    const room = peer.room;
+    if (!room) return;
+    clearTimeout(peer.reconnectTimer);
+    romTickets.delete(peer.romTicket);
+    room.peers.delete(peer.id);
+    peer.room = null;
+    if (room.host === peer) {
+      rooms.delete(room.code);
+      for (const guest of room.peers.values()) {
+        clearTimeout(guest.reconnectTimer);
+        romTickets.delete(guest.romTicket);
+        guest.room = null;
+        send(guest, {type: 'closed', reason: 'host-left'});
+        guest.ws.close(1000, 'Host left');
+      }
+    } else {
+      broadcast(room);
+    }
+  }
+
+  function attach(peer, room, slot, name, resumeToken) {
+    Object.assign(peer, {room, slot, name, resumeToken});
+    room.peers.set(peer.id, peer);
+    if (romVersion) {
+      peer.romTicket = randomBytes(24).toString('base64url');
+      romTickets.set(peer.romTicket, peer);
+    }
+    send(peer, {type: 'joined', id: peer.id, code: room.code, slot, host: room.host.id,
+      romTicket: peer.romTicket, resumeToken});
+    broadcast(room);
+  }
+
+  function resume(peer, data) {
+    const room = typeof data.code === 'string' && rooms.get(data.code);
+    if (!room) { send(peer, {type: 'error', reason: 'resume-expired'}); return; }
+    if (room.locked) { send(peer, {type: 'error', reason: 'started'}); return; }
+    const token = typeof data.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(data.token) && data.token;
+    const previous = token && [...room.peers.values()].find(member => member.resumeToken === token);
+    if (!previous) { send(peer, {type: 'error', reason: 'resume-expired'}); return; }
+    if (!previous.reconnectUntil) { send(peer, {type: 'error', reason: 'resume-active'}); return; }
+    if (previous.reconnectUntil <= Date.now()) {
+      remove(previous);
+      send(peer, {type: 'error', reason: 'resume-expired'});
+      return;
+    }
+    clearTimeout(previous.reconnectTimer);
+    room.peers.delete(previous.id);
+    previous.room = null;
+    if (room.host === previous) room.host = peer;
+    attach(peer, room, previous.slot, previous.name, previous.resumeToken);
+  }
+
   function enter(peer, data) {
+    if (data.type === 'resume') { resume(peer, data); return; }
     if (data.type !== 'create' && data.type !== 'join') return;
     if (data.type === 'create' && rooms.size >= ROOM_LIMIT) {
       send(peer, {type: 'error', reason: 'busy'});
@@ -107,23 +168,16 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       send(peer, {type: 'error', reason: 'full'});
       return;
     }
-    peer.slot = slot;
-    peer.name = typeof data.name === 'string' ? data.name.trim().slice(0, 24) : '';
-    peer.room = room;
-    room.peers.set(peer.id, peer);
-    if (romVersion) {
-      peer.romTicket = randomBytes(24).toString('base64url');
-      romTickets.set(peer.romTicket, peer);
-    }
-    send(peer, {type: 'joined', id: peer.id, code: room.code, slot, host: room.host.id,
-      romTicket: peer.romTicket});
-    broadcast(room);
+    const name = typeof data.name === 'string' ? data.name.trim().slice(0, 24) : '';
+    const resumeToken = data.reconnect === true ? randomBytes(32).toString('base64url') : undefined;
+    attach(peer, room, slot, name, resumeToken);
   }
 
   function forward(peer, data) {
     const room = peer.room;
     const target = room.peers.get(data.to);
-    if (!target || target === peer || (target !== room.host && peer !== room.host)) return;
+    if (!target || target.reconnectUntil || target === peer ||
+        (target !== room.host && peer !== room.host)) return;
     const signal = data.signal;
     if (!signal || typeof signal !== 'object') return;
     if (signal.type === 'offer' || signal.type === 'answer') {
@@ -145,6 +199,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     ws.on('pong', () => { peer.alive = true; });
     ws.on('error', () => ws.terminate());
     ws.on('message', (raw, binary) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
       if (binary) { ws.close(1003, 'Signaling only'); return; }
       const now = Math.floor(Date.now() / 1000);
       if (second !== now) { second = now; messages = 0; }
@@ -154,26 +209,30 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       if (!data || typeof data !== 'object') return;
       if (!peer.room) enter(peer, data);
       else if (data.type === 'signal') forward(peer, data);
-      else if (data.type === 'lock' && peer.room.host === peer) {
-        peer.room.locked = true;
-        broadcast(peer.room);
+      else if (data.type === 'leave') {
+        remove(peer);
+        ws.close(1000, 'Left room');
+      } else if (data.type === 'lock' && peer.room.host === peer && !peer.room.locked) {
+        const room = peer.room;
+        const expected = new Set(Array.isArray(data.players) ? data.players : []);
+        if ([...room.peers.values()].some(member => member.reconnectUntil) ||
+            (peer.resumeToken && (expected.size !== room.peers.size ||
+              [...room.peers.keys()].some(id => !expected.has(id))))) {
+          send(peer, {type: 'error', reason: 'players-changed'});
+          return;
+        }
+        room.locked = true;
+        broadcast(room);
       }
     });
     ws.on('close', () => {
       romTickets.delete(peer.romTicket);
       const room = peer.room;
       if (!room) return;
-      room.peers.delete(peer.id);
-      if (room.host === peer) {
-        rooms.delete(room.code);
-        for (const guest of room.peers.values()) {
-          romTickets.delete(guest.romTicket);
-          send(guest, {type: 'closed', reason: 'host-left'});
-          guest.ws.close(1000, 'Host left');
-        }
-      } else {
-        broadcast(room);
-      }
+      if (!peer.resumeToken || room.locked || stopping) { remove(peer); return; }
+      peer.reconnectUntil = Date.now() + reconnectMs;
+      peer.reconnectTimer = setTimeout(() => remove(peer), reconnectMs).unref();
+      broadcast(room);
     });
     ws.peer = peer;
   });
@@ -190,7 +249,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
   }, HEARTBEAT_MS).unref();
 
   function close() {
+    stopping = true;
     clearInterval(heartbeat);
+    for (const room of rooms.values()) {
+      for (const peer of room.peers.values()) clearTimeout(peer.reconnectTimer);
+    }
     for (const ws of wss.clients) ws.terminate();
     wss.close();
     return new Promise(resolve => http.close(resolve));

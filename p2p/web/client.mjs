@@ -16,13 +16,18 @@ const label = {
   slow: 'Соединение слишком медленное.', desync: 'Матч остановлен: состояние игры разошлось.',
   lost: 'Матч остановлен: прервалась связь с ведущим.', match: 'Матч начался.',
   ready: 'Готов', joining: 'Подключение…', needsRom: 'Загружает игру', player: 'Игрок',
-  seat: 'Твоё место'
+  seat: 'Твоё место', online: 'В комнате',
+  reconnecting: 'Переподключаемся к комнате…',
+  'resume-expired': 'Время на возвращение истекло. Войди в комнату заново.',
+  'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.'
 };
 
 const PORTS = 12;
 const PACKET_SIZE = 4 + PORTS + 4;
 const CHECK_INTERVAL = 120;
 const INPUT_TTL = 700;
+const RECONNECT_MS = 45000;
+const SESSION_KEY = 'goal3-lobby-session-v1';
 const $ = id => document.getElementById(id);
 const signalUrl = document.querySelector('meta[name="goal3-signal"]').content;
 const keys = {
@@ -31,6 +36,8 @@ const keys = {
 };
 let room, game, running = false, keyboard = 0, touch = 0, pad = 0;
 let preparation;
+let resumeSession, retryUntil = 0, retryTimer;
+let startRequested = false;
 let nextFrame = 0, nextAt = 0, received = [], lastPacket = 0, lastSent = -1;
 const ready = new Set();
 const connected = new Set();
@@ -42,6 +49,24 @@ $('code').value = new URLSearchParams(location.search).get('room') || '';
 const status = key => { $('status').textContent = label[key] || key; };
 const control = type => JSON.stringify({type});
 
+function storeSession(value) {
+  resumeSession = value;
+  try {
+    if (value) sessionStorage.setItem(SESSION_KEY, JSON.stringify(value));
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // The open tab can still retry if browser storage is unavailable.
+  }
+}
+
+function updateReconnectTimers() {
+  const now = performance.now();
+  for (const timer of $('players').querySelectorAll('[data-reconnect-at]')) {
+    const seconds = Math.max(0, Math.ceil((Number(timer.dataset.reconnectAt) - now) / 1000));
+    timer.textContent = 'Связь потеряна · ' + seconds + ' с';
+  }
+}
+
 function updateRoom() {
   if (!room?.room) return;
   const {players, code} = room.room;
@@ -50,23 +75,39 @@ function updateRoom() {
   $('roomcode').textContent = code;
   $('seat').textContent = label.seat + ' ' + room.slot;
   $('start').hidden = !room.isHost;
-  $('start').disabled = running || !game ||
-    players.some(player => player.id !== room.id && !ready.has(player.id));
+  $('start').disabled = running || startRequested || !game ||
+    players.some(player => player.reconnectAt !== undefined ||
+      (player.id !== room.id && !ready.has(player.id)));
   $('players').replaceChildren(...players.map(player => {
     const item = document.createElement('div');
     item.className = 'seat' + (player.id === room.id ? ' mine' : '');
     const name = document.createElement('b');
     name.textContent = player.slot + '. ' + (player.name || label.player);
     const state = document.createElement('span');
-    state.textContent = player.id === room.id ? label[game ? 'ready' : 'needsRom'] :
-      label[ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining')];
+    if (player.reconnectAt !== undefined) {
+      item.classList.add('reconnecting');
+      state.dataset.reconnectAt = player.reconnectAt;
+    } else if (player.id === room.id) {
+      state.textContent = label[game ? 'ready' : 'needsRom'];
+    } else if (room.isHost) {
+      state.textContent = label[ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining')];
+    } else {
+      state.textContent = label[player.id === room.host && !connected.has(player.id) ? 'joining' : 'online'];
+    }
     item.append(name, state);
     return item;
   }));
+  updateReconnectTimers();
 }
 
-function leave(message = '') {
+function leave(message = '', keepSession = false) {
+  clearTimeout(retryTimer);
+  if (!keepSession) {
+    retryUntil = 0;
+    storeSession(null);
+  }
   running = false;
+  startRequested = false;
   preparation?.abort();
   preparation = null;
   room?.close();
@@ -88,17 +129,36 @@ function leave(message = '') {
   $('match').hidden = true;
   $('room').hidden = true;
   $('home').hidden = false;
-  $('create').disabled = $('join').disabled = false;
+  $('create').disabled = $('join').disabled = keepSession;
   status(message);
+}
+
+function reconnect() {
+  if (!resumeSession) { leave('closed'); return; }
+  retryUntil ||= performance.now() + RECONNECT_MS;
+  const remaining = retryUntil - performance.now();
+  if (remaining <= 0) { leave('resume-expired'); return; }
+  leave('reconnecting', true);
+  retryTimer = setTimeout(() => enter('resume'), Math.min(750, remaining));
 }
 
 function enter(type) {
   if (room) return;
+  const restoring = type === 'resume';
+  const remaining = restoring ? retryUntil - performance.now() : 10000;
+  if (restoring && (!resumeSession || remaining <= 0)) { leave('resume-expired'); return; }
   $('create').disabled = $('join').disabled = true;
-  status('joining');
+  status(restoring ? 'reconnecting' : 'joining');
   room = new PeerRoom(signalUrl, {
-    room() {
+    room(message) {
       const firstUpdate = $('room').hidden;
+      if (firstUpdate) {
+        retryUntil = 0;
+        const {code} = message;
+        if (room.resumeToken) storeSession({code, token: room.resumeToken});
+        $('code').value = code;
+      }
+      if (room.isHost && startRequested && message.locked) beginMatch();
       updateRoom();
       if (firstUpdate) void prepareGame();
     },
@@ -116,16 +176,32 @@ function enter(type) {
       updateRoom();
     },
     data: peerData,
-    closed: () => { if (!running) leave('closed'); },
+    closed: () => { if (!running) reconnect(); },
     error: reason => {
-      if (!room?.room || reason === 'host-left') leave(reason);
-      else status(reason);
+      if (restoring && !room.room && (reason === 'connection' || reason === 'resume-active')) {
+        reconnect();
+      } else if (!room.room || reason === 'host-left') {
+        leave(reason);
+      } else {
+        startRequested = false;
+        updateRoom();
+        status(reason);
+      }
     }
   });
-  room.connect({type, name: $('name').value, code: $('code').value.trim().toUpperCase()});
+  const request = restoring ? {type, ...resumeSession} :
+    {type, reconnect: true, name: $('name').value, code: $('code').value.trim().toUpperCase()};
+  room.connect(request, Math.min(10000, remaining));
+}
+
+function beginMatch() {
+  for (const id of connected) if (ready.has(id)) room.send(id, control('start'));
+  start();
 }
 
 function start() {
+  startRequested = false;
+  storeSession(null);
   running = true;
   nextAt = performance.now();
   nextFrame = 0;
@@ -249,7 +325,10 @@ function tick(now) {
 
 $('create').onclick = () => enter('create');
 $('join-form').onsubmit = event => { event.preventDefault(); enter('join'); };
-$('leave').onclick = () => leave();
+$('leave').onclick = () => {
+  room?.signal({type: 'leave'});
+  leave();
+};
 $('invite').onclick = async () => {
   const url = new URL(location.pathname, location.origin);
   url.searchParams.set('room', room.room.code);
@@ -288,9 +367,13 @@ async function prepareGame() {
 $('retry').onclick = () => void prepareGame();
 $('start').onclick = () => {
   if (!room?.isHost || $('start').disabled) return;
-  room.signal({type: 'lock'});
-  for (const id of connected) if (ready.has(id)) room.send(id, control('start'));
-  start();
+  room.signal({type: 'lock', players: room.room.players.map(player => player.id)});
+  if (room.resumeToken) {
+    startRequested = true;
+    updateRoom();
+  } else {
+    beginMatch();
+  }
 };
 $('sound').onclick = async () => {
   await game?.sound();
@@ -322,5 +405,19 @@ window.addEventListener('blur', () => {
   sendInput(true);
 });
 window.addEventListener('pagehide', () => room?.close());
+window.addEventListener('pageshow', event => {
+  if (event.persisted && resumeSession && room?.closed) reconnect();
+});
+try {
+  const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY));
+  if (typeof saved?.code === 'string' && typeof saved.token === 'string' &&
+      (!$('code').value || $('code').value === saved.code)) {
+    resumeSession = saved;
+    reconnect();
+  }
+} catch {
+  // A fresh tab can join by code.
+}
 setInterval(() => sendInput(true), 120);
+setInterval(updateReconnectTimers, 250);
 requestAnimationFrame(tick);
