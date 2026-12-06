@@ -60,6 +60,28 @@ try {
     await page.goto(site);
   }
   const [host, guest] = pages;
+  let guestSockets = 0;
+  guest.on('websocket', () => guestSockets++);
+  await guest.addInitScript(() => {
+    window.testMatch = {hidden: false, blockAnimation: false, draws: 0};
+    Object.defineProperty(document, 'hidden', {get: () => window.testMatch.hidden});
+    window.testVisibility = hidden => {
+      window.testMatch.hidden = hidden;
+      window.testMatch.blockAnimation = hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    const animationFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = callback => animationFrame(function run(time) {
+      if (window.testMatch.blockAnimation) animationFrame(run);
+      else callback(time);
+    });
+    const draw = CanvasRenderingContext2D.prototype.putImageData;
+    CanvasRenderingContext2D.prototype.putImageData = function (...args) {
+      window.testMatch.draws++;
+      return draw.apply(this, args);
+    };
+  });
+  await guest.reload({waitUntil: 'domcontentloaded'});
   await guest.setViewportSize({width: 360, height: 740});
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
@@ -84,8 +106,24 @@ try {
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
   assert.equal(transfers.get(host), 1, 'Reloading uses the cached ROM');
   const code = await host.locator('#roomcode').textContent();
+  let beginRom, finishRom;
+  const romRequested = new Promise(resolve => { beginRom = resolve; });
+  const romMayLoad = new Promise(resolve => { finishRom = resolve; });
+  await guest.route('**/rom/**', async route => {
+    beginRom();
+    await romMayLoad;
+    await route.continue();
+  }, {times: 1});
   await guest.locator('#code').fill(code);
   await guest.locator('#join').click();
+  const requestedInTime = AbortSignal.timeout(10000);
+  await Promise.race([romRequested, once(requestedInTime, 'abort').then(() => {
+    throw new Error('Guest did not request the ROM');
+  })]);
+  await guest.evaluate(() => window.testVisibility(true));
+  finishRom();
+  await host.locator('#players .seat').nth(1).getByText('Готов', {exact: true}).waitFor();
+  await guest.evaluate(() => window.testVisibility(false));
   await guest.locator('#roomcode').waitFor();
   assert.equal(await guest.locator('#roomcode').textContent(), code);
   async function reloadLobby(player, observer, seat) {
@@ -101,8 +139,39 @@ try {
   await reloadLobby(guest, host, 2);
   await reloadLobby(host, guest, 1);
   console.log('Both browsers returned to the same lobby and seat after reload.');
+  await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
+  const guestSeat = host.locator('#players .seat').nth(1);
+  const socketsAtStart = guestSockets;
+  await guestSeat.getByText('Отошёл', {exact: true}).waitFor();
+  await latestFrame(host, 140);
+  assert.equal(await host.locator('#match-notice').isVisible(), false);
+  assert.equal(await guest.locator('#roomcode').textContent(), code);
+  await guest.evaluate(() => window.testVisibility(false));
+  await guest.getByText('Матч продолжен.', {exact: true}).waitFor();
+  await guest.waitForFunction(() => window.testMatch.draws >= 5);
+  assert.equal(guestSockets, socketsAtStart);
+  assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
+  await guest.evaluate(() => window.testVisibility(true));
+  await guestSeat.getByText('Отошёл', {exact: true}).waitFor();
+  await latestFrame(host, 300);
+  assert.equal(await host.locator('#match-notice').isVisible(), false);
+  const draws = await guest.evaluate(() => {
+    window.testVisibility(false);
+    return window.testMatch.draws;
+  });
+  await guest.getByText('Матч продолжен.', {exact: true}).waitFor();
+  await guest.waitForFunction(count => window.testMatch.draws >= count + 5, draws);
+  assert.equal(guestSockets, socketsAtStart);
+  assert.equal(await guest.locator('#roomcode').textContent(), code);
+  await guest.evaluate(() => { window.testMatch.blockAnimation = true; });
+  await guest.getByText('Матч продолжен.', {exact: true}).waitFor({state: 'hidden'});
+  await guest.evaluate(() => { window.testMatch.blockAnimation = false; });
+  await guest.getByText('Матч продолжен.', {exact: true}).waitFor();
+  assert.equal(guestSockets, socketsAtStart);
+  assert.equal(await host.locator('#match-notice').isVisible(), false);
+  console.log('The guest kept its seat while hidden at startup, in play, and after a stalled frame loop.');
   for (const page of pages) await page.waitForFunction(() => {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;

@@ -23,7 +23,7 @@ const label = {
   'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.',
   checkpoint: 'Не удалось восстановить матч из сохранения.',
   paused: 'Матч на паузе · восстановление связи',
-  resumed: 'Матч продолжен.'
+  resumed: 'Матч продолжен.', away: 'Отошёл', catchingUp: 'Синхронизируем матч…'
 };
 
 const PORTS = 12;
@@ -31,6 +31,9 @@ const PACKET_SIZE = 4 + PORTS + 4;
 const CHECK_INTERVAL = 120;
 const INPUT_TTL = 700;
 const RECONNECT_MS = 45000;
+const FRAME_QUEUE_LIMIT = 90;
+const GUEST_REPLAY_LIMIT = 60;
+const STATE_TIMEOUT = 15000;
 const SESSION_KEY = 'goal3-lobby-session-v1';
 const $ = id => document.getElementById(id);
 const signalUrl = document.querySelector('meta[name="goal3-signal"]').content;
@@ -45,11 +48,13 @@ let startRequested = false;
 let recoverable = false, paused = false;
 let checkpointAt = 0, pendingWrite;
 let outgoingState, incomingState;
+let guestResync = false, guestSync, guestSyncId = 0;
 let syncId = 0;
 let nextFrame = 0, nextAt = 0, received = [], lastPacket = 0, lastSent = -1;
 const ready = new Set();
 const connected = new Set();
 const remote = new Map();
+const awayGuests = new Map();
 const masks = new Uint8Array(PORTS);
 const edges = new Uint8Array(PORTS);
 for (const element of document.querySelectorAll('[data-text]')) element.textContent = label[element.dataset.text];
@@ -108,6 +113,8 @@ function updateRoom() {
       state.dataset.reconnectAt = player.reconnectAt;
     } else if (player.id === room.id) {
       state.textContent = label[game ? 'ready' : 'needsRom'];
+    } else if (room.isHost && awayGuests.has(player.id)) {
+      state.textContent = label.away;
     } else if (room.isHost) {
       state.textContent = label[ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining')];
     } else {
@@ -127,7 +134,9 @@ function leave(message = '', keepSession = false) {
     storeSession(null);
   }
   cancelSync();
-  incomingState = null;
+  incomingState = guestSync = null;
+  guestResync = false;
+  awayGuests.clear();
   pendingWrite = null;
   checkpointAt = 0;
   recoverable = paused = false;
@@ -199,6 +208,7 @@ function enter(type) {
         connected.delete(id);
         ready.delete(id);
         remote.delete(id);
+        awayGuests.delete(id);
         if (error) status(error);
         if (recoverable && running) {
           cancelSync();
@@ -237,7 +247,7 @@ function enter(type) {
 
 function beginMatch() {
   const matchRecovery = !!room.room.recoverable;
-  const startMessage = JSON.stringify({type: 'start', matchRecovery});
+  const startMessage = JSON.stringify({type: 'start', matchRecovery, guestResync: true});
   start(matchRecovery);
   if (recoverable) checkpoint(performance.now());
   for (const id of connected) if (ready.has(id)) room.send(id, startMessage);
@@ -290,7 +300,10 @@ function pauseMatch() {
   edges.fill(0);
   status('paused');
   updateReconnectTimers();
-  if (room.isHost) for (const id of connected) room.send(id, control('pause'));
+  if (room.isHost) {
+    for (const guest of awayGuests.values()) guest.frames = null;
+    for (const id of connected) room.send(id, control('pause'));
+  }
 }
 
 function resumeMatch() {
@@ -298,6 +311,9 @@ function resumeMatch() {
   nextAt = lastPacket = performance.now();
   status('resumed');
   updateReconnectTimers();
+  if (room.isHost) {
+    for (const [id, guest] of awayGuests) void synchronizeGuest(id, guest);
+  }
 }
 
 function finishSync(round) {
@@ -316,7 +332,8 @@ function finishSync(round) {
 function synchronize() {
   if (!recoverable || !running || !paused || !room?.isHost || !game || outgoingState ||
       room.room.players.some(player => player.reconnectAt !== undefined)) return;
-  const players = room.room.players.filter(player => player.id !== room.id).map(player => player.id);
+  const players = room.room.players.map(player => player.id)
+    .filter(id => id !== room.id && !awayGuests.has(id));
   if (players.some(id => !ready.has(id) || !connected.has(id))) return;
   if (!players.length) { resumeMatch(); return; }
   let bytes;
@@ -325,18 +342,96 @@ function synchronize() {
   const round = {id: ++syncId, players, pending: new Set(players)};
   const current = () => outgoingState === round && room === link;
   outgoingState = round;
-  const header = JSON.stringify({type: 'state', sync: round.id, frame: nextFrame, size: bytes.length, hash: game.hash()});
+  const header = JSON.stringify({type: 'state', sync: round.id, frame: nextFrame, size: bytes.length,
+    hash: game.hash(), guestResync: true});
   round.timer = setTimeout(() => {
     if (!current()) return;
     cancelSync();
     for (const id of round.pending) link.drop(id, 'direct');
-  }, 15000);
+  }, STATE_TIMEOUT);
   for (const id of players) {
     if (!current()) break;
     if (!link.send(id, header)) { link.drop(id, 'direct'); continue; }
-    void link.sendState(id, bytes, current).then(sent => {
-      if (current() && !sent) link.drop(id, 'direct');
+    const includePlayer = () => current() && round.players.includes(id);
+    void link.sendState(id, bytes, includePlayer).then(sent => {
+      if (includePlayer() && !sent) link.drop(id, 'direct');
     });
+  }
+}
+
+function updateGuestPresence(id, request = 0) {
+  if (!running || !recoverable || !ready.has(id) || !connected.has(id)) return;
+  const guest = {request, frames: null};
+  awayGuests.set(id, guest);
+  remote.delete(id);
+  const player = room.room.players.find(player => player.id === id);
+  if (player) edges[player.slot - 1] = 0;
+  updateRoom();
+
+  const round = outgoingState;
+  if (round?.players.includes(id)) {
+    round.players = round.players.filter(playerId => playerId !== id);
+    round.pending.delete(id);
+    finishSync(round);
+  }
+  void synchronizeGuest(id, guest);
+}
+
+function failGuestSync(id, guest) {
+  guest.frames = null;
+  room.send(id, JSON.stringify({type: 'catchup-failed', request: guest.request}));
+}
+
+async function synchronizeGuest(id, guest) {
+  if (paused || !game || !guest.request || guest.frames || awayGuests.get(id) !== guest) return;
+  const link = room;
+  const frames = [];
+  guest.frames = frames;
+  const current = () => room === link && awayGuests.get(id) === guest && guest.frames === frames;
+  const sync = ++syncId;
+  let bytes;
+  try { bytes = game.snapshot(); } catch { failGuestSync(id, guest); return; }
+  const header = JSON.stringify({type: 'state', sync, request: guest.request,
+    frame: nextFrame, size: bytes.length, hash: game.hash()});
+  const sent = link.send(id, header) && await link.sendState(id, bytes, current);
+  if (!current()) return;
+  if (!sent) { failGuestSync(id, guest); return; }
+  // The ordered channel delivers the snapshot, its replay, then live frames.
+  if (!link.send(id, JSON.stringify({type: 'play', sync}))) return;
+  for (const frame of frames) if (!link.send(id, frame)) return;
+  awayGuests.delete(id);
+  updateRoom();
+}
+
+function clearGuestInput() {
+  keyboard = touch = pad = 0;
+  lastSent = -1;
+}
+
+function requestGuestSync() {
+  if (!recoverable) { leave('desync'); return; }
+  if (!guestResync) { reconnect(); return; }
+  if (document.hidden) { updateGuestVisibility(); return; }
+  received = [];
+  incomingState = null;
+  clearGuestInput();
+  const request = ++guestSyncId;
+  guestSync = {request, deadline: performance.now() + STATE_TIMEOUT};
+  status('catchingUp');
+  if (!room.send(room.host, JSON.stringify({type: 'catchup', request}))) reconnect();
+}
+
+function updateGuestVisibility() {
+  if (!room || room.isHost || !running || !recoverable || !guestResync) return;
+  if (document.hidden) {
+    if (guestSync?.request === 0) return;
+    guestSync = {request: 0};
+    received = [];
+    incomingState = null;
+    clearGuestInput();
+    room.send(room.host, control('away'));
+  } else if (guestSync?.request === 0) {
+    requestGuestSync();
   }
 }
 
@@ -344,8 +439,13 @@ function acceptState(id, data) {
   if (!recoverable || !running || !game || !Number.isSafeInteger(data.sync) ||
       !Number.isInteger(data.frame) || data.frame < 0 || data.frame > 0xffffffff ||
       data.size !== game.stateSize || !Number.isInteger(data.hash)) return;
-  pauseMatch();
-  incomingState = {id, sync: data.sync, frame: data.frame, hash: data.hash,
+  const personal = data.request !== undefined;
+  if (personal ? !guestSync || guestSync.request !== data.request || document.hidden : guestSync) return;
+  if (!personal) {
+    if (data.guestResync === true) guestResync = true;
+    pauseMatch();
+  }
+  incomingState = {id, sync: data.sync, frame: data.frame, hash: data.hash, personal,
     bytes: new Uint8Array(data.size), offset: 0};
 }
 
@@ -360,7 +460,7 @@ function acceptStateChunk(data) {
   state.bytes = null;
   nextFrame = state.frame;
   received = [];
-  room.send(state.id, JSON.stringify({type: 'restored', sync: state.sync}));
+  if (!state.personal) room.send(state.id, JSON.stringify({type: 'restored', sync: state.sync}));
 }
 
 function peerData(id, payload) {
@@ -373,27 +473,41 @@ function peerData(id, payload) {
         ready.add(id);
         updateRoom();
         synchronize();
+      } else if (data.type === 'away') {
+        updateGuestPresence(id);
+      } else if (data.type === 'catchup' && Number.isSafeInteger(data.request) && data.request > 0) {
+        updateGuestPresence(id, data.request);
       } else if (data.type === 'restored' && outgoingState?.id === data.sync) {
         outgoingState.pending.delete(id);
         finishSync(outgoingState);
       }
     } else if (id === room.host && game) {
-      if (data.type === 'start' && !running) start(data.matchRecovery);
-      else if (data.type === 'pause' && recoverable && running) pauseMatch();
-      else if (data.type === 'state') acceptState(id, data);
-      else if (data.type === 'play' && incomingState?.sync === data.sync && incomingState.bytes === null) {
+      if (data.type === 'start' && !running) {
+        guestResync = data.guestResync === true;
+        start(data.matchRecovery);
+        updateGuestVisibility();
+      } else if (data.type === 'pause' && recoverable && running) {
+        incomingState = null;
+        pauseMatch();
+      } else if (data.type === 'state') {
+        acceptState(id, data);
+      } else if (data.type === 'play' && incomingState?.sync === data.sync && incomingState.bytes === null) {
+        if (incomingState.personal) guestSync = null;
         incomingState = null;
         resumeMatch();
+        updateGuestVisibility();
+      } else if (data.type === 'catchup-failed' && guestSync?.request && guestSync.request === data.request) {
+        reconnect();
       }
     }
     return;
   }
   if (!running || !(payload instanceof ArrayBuffer)) return;
-  if (paused) {
+  if (paused || guestSync) {
     if (incomingState?.id === id && incomingState.bytes) acceptStateChunk(payload);
     return;
   }
-  if (room.isHost && payload.byteLength === 1) {
+  if (room.isHost && payload.byteLength === 1 && !awayGuests.has(id)) {
     const mask = new Uint8Array(payload)[0];
     const player = room.room.players.find(player => player.id === id);
     if (player) {
@@ -403,8 +517,8 @@ function peerData(id, payload) {
     }
   } else if (!room.isHost && id === room.host && payload.byteLength === PACKET_SIZE) {
     const index = new DataView(payload).getUint32(0, true);
-    if (index !== nextFrame + received.length || received.length >= 90) {
-      leave('desync');
+    if (index !== nextFrame + received.length || received.length >= FRAME_QUEUE_LIMIT) {
+      requestGuestSync();
       return;
     }
     received.push(payload);
@@ -424,7 +538,7 @@ function setInput(source, value) {
 
 function sendInput(force = false) {
   const mask = inputMask();
-  if (!running || paused || !room || room.isHost || (!force && mask === lastSent)) return;
+  if (!running || paused || guestSync || !room || room.isHost || (!force && mask === lastSent)) return;
   if (room.send(room.host, Uint8Array.of(mask))) lastSent = mask;
 }
 
@@ -459,7 +573,12 @@ function hostFrame(now) {
   new Uint8Array(data, 4, PORTS).set(masks);
   if (nextFrame % CHECK_INTERVAL === 0) view.setUint32(4 + PORTS, game.hash(), true);
   nextFrame++;
-  for (const id of connected) room.send(id, data);
+  for (const id of connected) {
+    const guest = awayGuests.get(id);
+    if (!guest) room.send(id, data);
+    else if (guest.frames?.length === GUEST_REPLAY_LIMIT) failGuestSync(id, guest);
+    else guest.frames?.push(data);
+  }
 }
 
 function guestFrame() {
@@ -467,15 +586,20 @@ function guestFrame() {
   game.frame(new Uint8Array(data, 4, PORTS));
   if (nextFrame % CHECK_INTERVAL === 0 &&
       new DataView(data).getUint32(4 + PORTS, true) !== game.hash()) {
-    leave('desync');
-    return;
+    requestGuestSync();
+    return false;
   }
   nextFrame++;
+  return true;
 }
 
 function tick(now) {
   requestAnimationFrame(tick);
   if (!running || paused || !game) return;
+  if (guestSync) {
+    if (guestSync.deadline && now > guestSync.deadline) reconnect();
+    return;
+  }
   pollPad();
   const ms = 1000 / game.fps;
   if (room.isHost) {
@@ -487,7 +611,7 @@ function tick(now) {
     else leave('lost');
   } else if (received.length && now >= nextAt) {
     const count = Math.min(3, Math.max(1, received.length - 2));
-    for (let i = 0; i < count && running; i++) guestFrame();
+    for (let i = 0; i < count; i++) if (!guestFrame()) break;
     nextAt = nextAt + ms < now - ms ? now : nextAt + ms;
   }
 }
@@ -568,7 +692,7 @@ $('fullscreen').onclick = () => $('match').requestFullscreen?.().catch(() => {})
 for (const element of document.querySelectorAll('[data-bit]')) {
   const bit = Number(element.dataset.bit);
   element.onpointerdown = event => {
-    if (!running || paused) return;
+    if (!running || paused || guestSync) return;
     event.preventDefault();
     element.setPointerCapture(event.pointerId);
     setInput('touch', touch | bit);
@@ -580,7 +704,7 @@ for (const element of document.querySelectorAll('[data-bit]')) {
 window.addEventListener('keydown', event => {
   if (!running || !keys[event.code]) return;
   event.preventDefault();
-  if (paused) return;
+  if (paused || guestSync) return;
   setInput('keyboard', keyboard | keys[event.code]);
 });
 window.addEventListener('keyup', event => {
@@ -590,6 +714,7 @@ window.addEventListener('blur', () => {
   keyboard = touch = pad = 0;
   sendInput(true);
 });
+document.addEventListener('visibilitychange', updateGuestVisibility);
 window.addEventListener('pagehide', () => room?.close());
 window.addEventListener('pageshow', event => {
   if (event.persisted && resumeSession && room?.closed) reconnect();
