@@ -9,6 +9,7 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_LIMIT = 12;
 const HEARTBEAT_MS = 15000;
 const RECONNECT_MS = 45000;
+const UPDATE_REQUIRED = 'Обнови страницу игры (Ctrl+F5) и войди снова.';
 
 function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = null,
   reconnectMs = RECONNECT_MS} = {}) {
@@ -79,7 +80,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     players.sort((left, right) => left.slot - right.slot);
     for (const peer of room.peers.values()) {
       send(peer, {type: 'room', code: room.code, host: room.host.id, players, locked: room.locked,
-        recoverable: room.recoverable});
+        recoverable: room.locked});
     }
   }
 
@@ -114,8 +115,8 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     }
   }
 
-  function attach(peer, room, slot, name, resumeToken, matchRecovery) {
-    Object.assign(peer, {room, slot, name, resumeToken, matchRecovery});
+  function attach(peer, room, slot, name, resumeToken) {
+    Object.assign(peer, {room, slot, name, resumeToken});
     room.peers.set(peer.id, peer);
     if (romVersion) {
       peer.romTicket = randomBytes(24).toString('base64url');
@@ -129,7 +130,6 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
   function resume(peer, data) {
     const room = typeof data.code === 'string' && rooms.get(data.code);
     if (!room) { send(peer, {type: 'error', reason: 'resume-expired'}); return; }
-    if (room.locked && !room.recoverable) { send(peer, {type: 'error', reason: 'started'}); return; }
     const token = typeof data.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(data.token) && data.token;
     const previous = token && [...room.peers.values()].find(member => member.resumeToken === token);
     if (!previous) { send(peer, {type: 'error', reason: 'resume-expired'}); return; }
@@ -143,12 +143,16 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     room.peers.delete(previous.id);
     previous.room = null;
     if (room.host === previous) room.host = peer;
-    attach(peer, room, previous.slot, previous.name, previous.resumeToken, previous.matchRecovery);
+    attach(peer, room, previous.slot, previous.name, previous.resumeToken);
   }
 
   function enter(peer, data) {
     if (data.type === 'resume') { resume(peer, data); return; }
     if (data.type !== 'create' && data.type !== 'join') return;
+    if (data.reconnect !== true || data.matchRecovery !== true) {
+      send(peer, {type: 'error', reason: UPDATE_REQUIRED});
+      return;
+    }
     if (data.type === 'create' && rooms.size >= ROOM_LIMIT) {
       send(peer, {type: 'error', reason: 'busy'});
       return;
@@ -170,8 +174,8 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       return;
     }
     const name = typeof data.name === 'string' ? data.name.trim().slice(0, 24) : '';
-    const resumeToken = data.reconnect === true ? randomBytes(32).toString('base64url') : undefined;
-    attach(peer, room, slot, name, resumeToken, data.matchRecovery === true && !!resumeToken);
+    const resumeToken = randomBytes(32).toString('base64url');
+    attach(peer, room, slot, name, resumeToken);
   }
 
   function forward(peer, data) {
@@ -217,13 +221,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
         const room = peer.room;
         const expected = new Set(Array.isArray(data.players) ? data.players : []);
         if ([...room.peers.values()].some(member => member.reconnectUntil) ||
-            (peer.resumeToken && (expected.size !== room.peers.size ||
-              [...room.peers.keys()].some(id => !expected.has(id))))) {
+            expected.size !== room.peers.size || [...room.peers.keys()].some(id => !expected.has(id))) {
           send(peer, {type: 'error', reason: 'players-changed'});
           return;
         }
         room.locked = true;
-        room.recoverable = [...room.peers.values()].every(member => member.matchRecovery);
         broadcast(room);
       }
     });
@@ -231,7 +233,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       romTickets.delete(peer.romTicket);
       const room = peer.room;
       if (!room) return;
-      if (!peer.resumeToken || (room.locked && !room.recoverable) || stopping) { remove(peer); return; }
+      if (stopping) { remove(peer); return; }
       peer.reconnectUntil = Date.now() + reconnectMs;
       peer.reconnectTimer = setTimeout(() => remove(peer), reconnectMs).unref();
       broadcast(room);

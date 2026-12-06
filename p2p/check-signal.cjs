@@ -16,7 +16,10 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
     return {
       ws, inbox,
       open: once(ws, 'open'),
-      send: data => ws.send(JSON.stringify(data))
+      send(data) {
+        const flags = data.type === 'create' || data.type === 'join' ? {reconnect: true, matchRecovery: true} : {};
+        ws.send(JSON.stringify({...flags, ...data}));
+      }
     };
   }
   async function message(client, type, predicate = () => true) {
@@ -34,6 +37,15 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
     const room = await message(host, 'joined');
     assert.match(room.code, /^[A-HJ-NP-Z2-9]{8}$/);
     assert.equal(room.slot, 1);
+    const oldTab = peer();
+    await oldTab.open;
+    oldTab.send({type: 'join', code: room.code, reconnect: true, matchRecovery: false});
+    assert.equal((await message(oldTab, 'error')).reason, 'Обнови страницу игры (Ctrl+F5) и войди снова.');
+    assert.ok(oldTab.inbox.every(value => value.type !== 'joined'));
+    const oldHost = peer();
+    await oldHost.open;
+    oldHost.send({type: 'create', reconnect: false, matchRecovery: false});
+    assert.equal((await message(oldHost, 'error')).reason, 'Обнови страницу игры (Ctrl+F5) и войди снова.');
     if (romVersion) {
       const romUrl = new URL('rom/' + romVersion, url);
       romUrl.protocol = romUrl.protocol === 'wss:' ? 'https:' : 'http:';
@@ -66,10 +78,10 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
     guests[10].send({type: 'signal', to: room.id, signal: {type: 'answer', sdp: 'answer test'}});
     assert.equal((await message(host, 'signal')).from, guests[10].id);
     guests[10].send({type: 'input', mask: 16});
-    host.send({type: 'lock'});
-    await message(host, 'room', value => value.locked);
+    host.send({type: 'lock', players: [room.id, ...guests.map(guest => guest.id)]});
+    await message(host, 'room', value => value.locked && value.recoverable);
     assert.ok(host.inbox.every(value => value.type !== 'input'));
-    host.ws.close();
+    host.send({type: 'leave'});
     assert.equal((await message(guests[0], 'closed')).reason, 'host-left');
     if (reconnectMs) await verifyReconnect();
 
