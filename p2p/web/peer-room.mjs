@@ -62,6 +62,7 @@ export class PeerRoom {
       if (Number.isFinite(player.reconnectMs)) player.reconnectAt = now + player.reconnectMs;
     }
     this.room = message;
+    this.host = message.host;
     const players = new Set(message.players.filter(player => player.reconnectAt === undefined)
       .map(player => player.id));
     for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);
