@@ -2,6 +2,7 @@ import createCore from './goal3-core.mjs';
 
 const ROM_SHA256 = '14051a7d4b3a4608263f267c7b306411582b227863205f1d79167bd3c6921628';
 const PORTS = 12;
+const MAX_STATE_SIZE = 1024 * 1024;
 
 async function validateRom(bytes) {
   if (bytes.length !== 524304) throw new Error('rom');
@@ -80,6 +81,9 @@ export async function loadGame(bytes, canvas) {
   if (!romPointer || !maskPointer) throw new Error('core');
   core.HEAPU8.set(bytes, romPointer);
   if (!core._goal3_load(romPointer, bytes.length)) throw new Error('core');
+  const stateSize = core._goal3_state_size();
+  const statePointer = stateSize > 0 && stateSize <= MAX_STATE_SIZE ? core._malloc(stateSize) : 0;
+  if (!statePointer) throw new Error('core');
   const fps = core._goal3_fps();
   audioRate = core._goal3_audio_rate();
   return {
@@ -89,6 +93,16 @@ export async function loadGame(bytes, canvas) {
       core._goal3_frame(maskPointer);
     },
     hash: () => core._goal3_ram_hash() >>> 0,
+    stateSize,
+    snapshot() {
+      if (!core._goal3_save_state(statePointer, stateSize)) throw new Error('checkpoint');
+      return core.HEAPU8.slice(statePointer, statePointer + stateSize);
+    },
+    restore(bytes) {
+      if (!(bytes instanceof Uint8Array) || bytes.length !== stateSize) return false;
+      core.HEAPU8.set(bytes, statePointer);
+      return !!core._goal3_restore_state(statePointer, stateSize);
+    },
     async sound() {
       audio ||= new AudioContext();
       await audio.resume();

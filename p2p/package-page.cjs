@@ -6,7 +6,7 @@ const path = require('node:path');
 const source = path.resolve(process.argv[2] || '_p2p');
 const output = path.resolve(process.argv[3] || '_site');
 const assets = [
-  'style.css', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'goal3-core.mjs',
+  'style.css', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'checkpoint.mjs', 'goal3-core.mjs',
   'goal3-core.wasm', 'fceumm-mod-source.tar.gz', 'bridge.c', 'build.sh', 'Copying', 'Authors'
 ];
 const hash = createHash('sha256');

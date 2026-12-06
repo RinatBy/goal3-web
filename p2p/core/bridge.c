@@ -5,8 +5,9 @@
 #include <string.h>
 #include <emscripten.h>
 #include "libretro.h"
-#include "fceu-types.h"
-#include "cart.h"
+/* CHR banks exposed by the pinned FCEUmm core. */
+extern uint8_t *CHRptr[128];
+extern uint32_t CHRsize[32];
 
 enum { PORTS = 12 };
 static uint8_t pads[PORTS];

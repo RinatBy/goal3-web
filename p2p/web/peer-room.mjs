@@ -51,6 +51,7 @@ export class PeerRoom {
   }
 
   get isHost() { return this.id === this.host; }
+  get canSignal() { return this.socket?.readyState === WebSocket.OPEN; }
 
   signal(message) {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
@@ -66,12 +67,12 @@ export class PeerRoom {
     const players = new Set(message.players.filter(player => player.reconnectAt === undefined)
       .map(player => player.id));
     for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);
-    if (this.isHost && !message.locked) {
+    if (this.isHost && (!message.locked || message.recoverable)) {
       for (const player of message.players) {
         if (player.id !== this.id && players.has(player.id) && !this.links.has(player.id)) this.offer(player.id);
       }
     }
-    this.events.room(message);
+    if (!this.closed) this.events.room(message);
   }
 
   incoming(id) {
@@ -127,10 +128,13 @@ export class PeerRoom {
     link.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => {
+      if (this.links.get(link.id) !== link) return;
       clearTimeout(link.timer);
       this.events.peer(link.id, true);
     };
-    channel.onmessage = event => this.events.data(link.id, event.data);
+    channel.onmessage = event => {
+      if (this.links.get(link.id) === link) this.events.data(link.id, event.data);
+    };
     channel.onclose = () => this.drop(link.id);
     channel.onerror = () => this.drop(link.id, 'direct');
   }
@@ -145,6 +149,21 @@ export class PeerRoom {
     }
     try { channel.send(data); return true; }
     catch { this.drop(id, 'direct'); return false; }
+  }
+
+  async sendState(id, state, current) {
+    const channel = this.links.get(id)?.channel;
+    const chunkSize = 12 * 1024;
+    const deadline = performance.now() + 12000;
+    for (let offset = 0; offset < state.length; offset += chunkSize) {
+      while (current() && channel?.readyState === 'open' && channel.bufferedAmount > MAX_BUFFER - chunkSize) {
+        if (performance.now() >= deadline) return false;
+        await new Promise(resolve => setTimeout(resolve, 15));
+      }
+      if (!current() || channel?.readyState !== 'open' ||
+          !this.send(id, state.subarray(offset, offset + chunkSize))) return false;
+    }
+    return true;
   }
 
   drop(id, error) {

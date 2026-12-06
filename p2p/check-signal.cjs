@@ -141,6 +141,28 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       const lateHost = await connect({type: 'resume', code: expiringCode, token: resumeToken});
       assert.equal((await message(lateHost, 'error')).reason, 'resume-expired');
       console.log('Lobby reconnect preserved both seats, expired reservations, and separated explicit leave.');
+
+      const playing = await connect({type: 'create', reconnect: true, matchRecovery: true});
+      const match = await message(playing, 'joined');
+      const opponent = await connect({type: 'join', reconnect: true, matchRecovery: true, code: match.code});
+      const opposition = await message(opponent, 'joined');
+      playing.send({type: 'lock', players: [match.id, opposition.id]});
+      await message(playing, 'room', value => value.locked && value.recoverable);
+      const late = await connect({type: 'join', code: match.code});
+      assert.equal((await message(late, 'error')).reason, 'started');
+      opponent.ws.close();
+      await message(playing, 'room', value => value.players[1]?.reconnectMs > 0);
+      const backToMatch = await connect({type: 'resume', code: match.code, token: opposition.resumeToken});
+      assert.equal((await message(backToMatch, 'joined')).slot, 2);
+      playing.ws.close();
+      await message(backToMatch, 'room', value => value.players[0]?.reconnectMs > 0);
+      const matchHost = await connect({type: 'resume', code: match.code, token: match.resumeToken});
+      const leading = await message(matchHost, 'joined');
+      assert.deepEqual([leading.slot, leading.host], [1, leading.id]);
+      await message(matchHost, 'room', value => value.locked && value.recoverable);
+      matchHost.send({type: 'leave'});
+      assert.equal((await message(backToMatch, 'closed')).reason, 'host-left');
+      console.log('A running match reserved and restored both places by token.');
     }
   } finally {
     for (const ws of sockets) ws.terminate();

@@ -16,7 +16,7 @@ const webroot = resolve(process.argv[2] || '_p2p');
 const mime = {html: 'text/html', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm'};
 const files = [
   'index.html', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'style.css',
-  'goal3-core.mjs', 'goal3-core.wasm'
+  'goal3-core.mjs', 'goal3-core.wasm', 'checkpoint.mjs'
 ];
 const web = createServer(async (req, res) => {
   const file = new URL(req.url, site).pathname.slice(1) || 'index.html';
@@ -73,7 +73,12 @@ try {
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
   });
   console.log('The host started a match alone and rendered a frame.');
-  await host.reload();
+  await latestFrame(host, 30);
+  const soloCode = await host.locator('#roomcode').textContent();
+  await host.reload({waitUntil: 'domcontentloaded'});
+  await host.getByText('Матч продолжен.', {exact: true}).waitFor();
+  assert.equal(await host.locator('#roomcode').textContent(), soloCode);
+  await host.locator('#leave').click();
   await host.locator('#create').click();
   await host.locator('#roomcode').waitFor();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
@@ -108,6 +113,45 @@ try {
   assert.deepEqual(await guide.locator('span').allTextContents(), ['Движение', 'A', 'B', 'START', 'SELECT']);
   const fitsMobile = await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   assert.ok(fitsMobile, 'Match controls fit a narrow mobile viewport');
+  async function latestFrame(page, minimumFrame) {
+    await page.waitForFunction(async minimum => {
+      const open = indexedDB.open('goal3-match-checkpoints', 1);
+      const db = await new Promise((resolve, reject) => {
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      return new Promise((resolve, reject) => {
+        const session = JSON.parse(sessionStorage.getItem('goal3-lobby-session-v1'));
+        const request = db.transaction('latest').objectStore('latest').get(session.token);
+        request.onsuccess = () => {
+          db.close();
+          resolve(request.result?.frame >= minimum);
+        };
+        request.onerror = () => { db.close(); reject(request.error); };
+      });
+    }, minimumFrame);
+  }
+
+  async function reloadMatch(player, observer, seat) {
+    await Promise.all([
+      observer.locator('#match-notice').waitFor({state: 'visible'}),
+      player.reload({waitUntil: 'domcontentloaded'})
+    ]);
+    for (const page of [player, observer]) {
+      await page.getByText('Матч продолжен.', {exact: true}).waitFor();
+      assert.equal(await page.locator('#match').isVisible(), true);
+      assert.equal(await page.locator('#match-notice').isVisible(), false);
+      assert.equal(await page.locator('#roomcode').textContent(), code);
+    }
+    assert.equal(await player.locator('#seat').textContent(), 'Твоё место ' + seat);
+  }
+
+  await latestFrame(host, 30);
+  await reloadMatch(guest, host, 2);
+  await latestFrame(host, 80);
+  await reloadMatch(host, guest, 1);
+  await latestFrame(host, 130);
+  console.log('Both players recovered their running match from a checkpoint after reload.');
   // Both active canvases keep receiving frames after signaling goes away.
   await server.close();
   await guest.evaluate(() => new Promise(resolve => setTimeout(resolve, 6000)));

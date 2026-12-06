@@ -210,6 +210,17 @@ button.primary:hover:not(:disabled) { background: #f3fbac; }
 }
 .lobby-actions .primary { padding-inline: 20px; }
 
+#match-notice {
+  padding: 10px 14px;
+  margin: 0 0 10px;
+  border: 1px solid #e5857e;
+  border-radius: 8px;
+  background: #472824;
+  color: #ffded8;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .screen {
   overflow: hidden;
   border: 1px solid var(--border);

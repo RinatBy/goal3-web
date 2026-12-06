@@ -1,5 +1,6 @@
 import {fetchRom, loadGame} from './game-core.mjs';
 import {PeerRoom} from './peer-room.mjs';
+import {discardLatest, readLatest, saveLatest} from './checkpoint.mjs';
 
 const label = {
   name: 'Твоё имя', create: 'Создать комнату', 'room-code': 'Код комнаты', join: 'Войти',
@@ -19,7 +20,10 @@ const label = {
   seat: 'Твоё место', online: 'В комнате',
   reconnecting: 'Переподключаемся к комнате…',
   'resume-expired': 'Время на возвращение истекло. Войди в комнату заново.',
-  'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.'
+  'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.',
+  checkpoint: 'Не удалось восстановить матч из сохранения.',
+  paused: 'Матч на паузе · восстановление связи',
+  resumed: 'Матч продолжен.'
 };
 
 const PORTS = 12;
@@ -38,6 +42,10 @@ let room, game, running = false, keyboard = 0, touch = 0, pad = 0;
 let preparation;
 let resumeSession, retryUntil = 0, retryTimer;
 let startRequested = false;
+let recoverable = false, paused = false;
+let checkpointAt = 0, pendingWrite;
+let outgoingState, incomingState;
+let syncId = 0;
 let nextFrame = 0, nextAt = 0, received = [], lastPacket = 0, lastSent = -1;
 const ready = new Set();
 const connected = new Set();
@@ -65,6 +73,17 @@ function updateReconnectTimers() {
     const seconds = Math.max(0, Math.ceil((Number(timer.dataset.reconnectAt) - now) / 1000));
     timer.textContent = 'Связь потеряна · ' + seconds + ' с';
   }
+
+  const notice = $('match-notice');
+  notice.hidden = !running || !paused;
+  if (notice.hidden) return;
+  const waiting = room.room.players.filter(player => player.reconnectAt !== undefined);
+  const text = waiting.map(player => {
+    const seconds = Math.max(0, Math.ceil((player.reconnectAt - now) / 1000));
+    return (player.name || label.player + ' ' + player.slot) + ' · ' + seconds + ' с';
+  });
+  const message = text.length ? 'Связь потеряна — ' + text.join(', ') : label.paused;
+  if (notice.textContent !== message) notice.textContent = message;
 }
 
 function updateRoom() {
@@ -104,8 +123,15 @@ function leave(message = '', keepSession = false) {
   clearTimeout(retryTimer);
   if (!keepSession) {
     retryUntil = 0;
+    if (resumeSession?.token) void discardLatest(resumeSession.token).catch(() => {});
     storeSession(null);
   }
+  cancelSync();
+  incomingState = null;
+  pendingWrite = null;
+  checkpointAt = 0;
+  recoverable = paused = false;
+  $('match-notice').hidden = true;
   running = false;
   startRequested = false;
   preparation?.abort();
@@ -159,8 +185,11 @@ function enter(type) {
         $('code').value = code;
       }
       if (room.isHost && startRequested && message.locked) beginMatch();
+      if (restoring && firstUpdate && message.locked && message.recoverable) start(true, true);
+      if (recoverable && message.players.some(player => player.reconnectAt !== undefined)) pauseMatch();
       updateRoom();
       if (firstUpdate) void prepareGame();
+      else synchronize();
     },
     peer(id, open, error) {
       if (open) {
@@ -171,12 +200,23 @@ function enter(type) {
         ready.delete(id);
         remote.delete(id);
         if (error) status(error);
-        if (!room.isHost && running) leave(error || 'lost');
+        if (recoverable && running) {
+          cancelSync();
+          incomingState = null;
+          pauseMatch();
+          const host = room.room?.players.find(player => player.id === room.host);
+          if (!room.canSignal || (!room.isHost && id === room.host && host?.reconnectAt === undefined)) {
+            reconnect();
+            return;
+          }
+        } else if (!room.isHost && running) {
+          leave(error || 'lost');
+        }
       }
       updateRoom();
     },
     data: peerData,
-    closed: () => { if (!running) reconnect(); },
+    closed: () => { if (!running || (recoverable && paused)) reconnect(); },
     error: reason => {
       if (restoring && !room.room && (reason === 'connection' || reason === 'resume-active')) {
         reconnect();
@@ -190,26 +230,137 @@ function enter(type) {
     }
   });
   const request = restoring ? {type, ...resumeSession} :
-    {type, reconnect: true, name: $('name').value, code: $('code').value.trim().toUpperCase()};
+    {type, reconnect: true, matchRecovery: true, name: $('name').value,
+      code: $('code').value.trim().toUpperCase()};
   room.connect(request, Math.min(10000, remaining));
 }
 
 function beginMatch() {
-  for (const id of connected) if (ready.has(id)) room.send(id, control('start'));
-  start();
+  const matchRecovery = !!room.room.recoverable;
+  const startMessage = JSON.stringify({type: 'start', matchRecovery});
+  start(matchRecovery);
+  if (recoverable) checkpoint(performance.now());
+  for (const id of connected) if (ready.has(id)) room.send(id, startMessage);
 }
 
-function start() {
+function start(matchRecovery, restoring = false) {
   startRequested = false;
-  storeSession(null);
+  recoverable = !!matchRecovery && !!resumeSession;
+  if (!recoverable) storeSession(null);
   running = true;
+  paused = restoring;
+  checkpointAt = 0;
   nextAt = performance.now();
   nextFrame = 0;
   lastPacket = nextAt;
   $('lobby').hidden = true;
   $('match').hidden = false;
   $('screen').focus();
-  status('match');
+  status(restoring ? 'paused' : 'match');
+}
+
+function checkpoint(now) {
+  if (!recoverable || pendingWrite || now < checkpointAt || !resumeSession) return;
+  checkpointAt = now + 1000;
+  try {
+    const operation = saveLatest(resumeSession.token, {
+      frame: nextFrame, hash: game.hash(), bytes: game.snapshot()
+    });
+    pendingWrite = operation;
+    void operation.catch(error => console.warn('Match checkpoint write failed', error)).finally(() => {
+      if (pendingWrite === operation) pendingWrite = null;
+    });
+  } catch (error) {
+    console.warn('Match checkpoint capture failed', error);
+  }
+}
+
+function cancelSync() {
+  if (outgoingState) clearTimeout(outgoingState.timer);
+  outgoingState = null;
+}
+
+function pauseMatch() {
+  if (paused) return;
+  paused = true;
+  received = [];
+  keyboard = touch = pad = 0;
+  lastSent = -1;
+  remote.clear();
+  edges.fill(0);
+  status('paused');
+  updateReconnectTimers();
+  if (room.isHost) for (const id of connected) room.send(id, control('pause'));
+}
+
+function resumeMatch() {
+  paused = false;
+  nextAt = lastPacket = performance.now();
+  status('resumed');
+  updateReconnectTimers();
+}
+
+function finishSync(round) {
+  if (outgoingState !== round || round.pending.size) return;
+  const message = JSON.stringify({type: 'play', sync: round.id});
+  for (const id of round.players) {
+    if (!room.send(id, message) || outgoingState !== round) {
+      room.drop(id, 'direct');
+      return;
+    }
+  }
+  cancelSync();
+  resumeMatch();
+}
+
+function synchronize() {
+  if (!recoverable || !running || !paused || !room?.isHost || !game || outgoingState ||
+      room.room.players.some(player => player.reconnectAt !== undefined)) return;
+  const players = room.room.players.filter(player => player.id !== room.id).map(player => player.id);
+  if (players.some(id => !ready.has(id) || !connected.has(id))) return;
+  if (!players.length) { resumeMatch(); return; }
+  let bytes;
+  try { bytes = game.snapshot(); } catch { leave('checkpoint'); return; }
+  const link = room;
+  const round = {id: ++syncId, players, pending: new Set(players)};
+  const current = () => outgoingState === round && room === link;
+  outgoingState = round;
+  const header = JSON.stringify({type: 'state', sync: round.id, frame: nextFrame, size: bytes.length, hash: game.hash()});
+  round.timer = setTimeout(() => {
+    if (!current()) return;
+    cancelSync();
+    for (const id of round.pending) link.drop(id, 'direct');
+  }, 15000);
+  for (const id of players) {
+    if (!current()) break;
+    if (!link.send(id, header)) { link.drop(id, 'direct'); continue; }
+    void link.sendState(id, bytes, current).then(sent => {
+      if (current() && !sent) link.drop(id, 'direct');
+    });
+  }
+}
+
+function acceptState(id, data) {
+  if (!recoverable || !running || !game || !Number.isSafeInteger(data.sync) ||
+      !Number.isInteger(data.frame) || data.frame < 0 || data.frame > 0xffffffff ||
+      data.size !== game.stateSize || !Number.isInteger(data.hash)) return;
+  pauseMatch();
+  incomingState = {id, sync: data.sync, frame: data.frame, hash: data.hash,
+    bytes: new Uint8Array(data.size), offset: 0};
+}
+
+function acceptStateChunk(data) {
+  const state = incomingState;
+  if (data.byteLength < 1 || data.byteLength > 12 * 1024 ||
+      state.offset + data.byteLength > state.bytes.length) { leave('checkpoint'); return; }
+  state.bytes.set(new Uint8Array(data), state.offset);
+  state.offset += data.byteLength;
+  if (state.offset !== state.bytes.length) return;
+  if (!game.restore(state.bytes) || game.hash() !== state.hash) { leave('checkpoint'); return; }
+  state.bytes = null;
+  nextFrame = state.frame;
+  received = [];
+  room.send(state.id, JSON.stringify({type: 'restored', sync: state.sync}));
 }
 
 function peerData(id, payload) {
@@ -217,15 +368,31 @@ function peerData(id, payload) {
     let data;
     try { data = JSON.parse(payload); } catch { return; }
     if (!data) return;
-    if (room.isHost && data.type === 'ready') {
-      ready.add(id);
-      updateRoom();
-    } else if (game && !room.isHost && id === room.host && data.type === 'start' && !running) {
-      start();
+    if (room.isHost) {
+      if (data.type === 'ready') {
+        ready.add(id);
+        updateRoom();
+        synchronize();
+      } else if (data.type === 'restored' && outgoingState?.id === data.sync) {
+        outgoingState.pending.delete(id);
+        finishSync(outgoingState);
+      }
+    } else if (id === room.host && game) {
+      if (data.type === 'start' && !running) start(data.matchRecovery);
+      else if (data.type === 'pause' && recoverable && running) pauseMatch();
+      else if (data.type === 'state') acceptState(id, data);
+      else if (data.type === 'play' && incomingState?.sync === data.sync && incomingState.bytes === null) {
+        incomingState = null;
+        resumeMatch();
+      }
     }
     return;
   }
   if (!running || !(payload instanceof ArrayBuffer)) return;
+  if (paused) {
+    if (incomingState?.id === id && incomingState.bytes) acceptStateChunk(payload);
+    return;
+  }
   if (room.isHost && payload.byteLength === 1) {
     const mask = new Uint8Array(payload)[0];
     const player = room.room.players.find(player => player.id === id);
@@ -257,7 +424,7 @@ function setInput(source, value) {
 
 function sendInput(force = false) {
   const mask = inputMask();
-  if (!running || !room || room.isHost || (!force && mask === lastSent)) return;
+  if (!running || paused || !room || room.isHost || (!force && mask === lastSent)) return;
   if (room.send(room.host, Uint8Array.of(mask))) lastSent = mask;
 }
 
@@ -308,14 +475,16 @@ function guestFrame() {
 
 function tick(now) {
   requestAnimationFrame(tick);
-  if (!running || !game) return;
+  if (!running || paused || !game) return;
   pollPad();
   const ms = 1000 / game.fps;
   if (room.isHost) {
     if (now - nextAt > ms * 5) nextAt = now;
-    for (let i = 0; i < 3 && now >= nextAt && running; i++, nextAt += ms) hostFrame(now);
+    for (let i = 0; i < 3 && now >= nextAt && running && !paused; i++, nextAt += ms) hostFrame(now);
+    checkpoint(now);
   } else if (now - lastPacket > 5000) {
-    leave('lost');
+    if (recoverable) reconnect();
+    else leave('lost');
   } else if (received.length && now >= nextAt) {
     const count = Math.min(3, Math.max(1, received.length - 2));
     for (let i = 0; i < count && running; i++) guestFrame();
@@ -350,12 +519,28 @@ async function prepareGame() {
     const bytes = await fetchRom(signalUrl, currentRoom.romTicket, transfer.signal);
     const candidate = await loadGame(bytes, $('screen'));
     if (room !== currentRoom) { candidate.dispose(); return; }
+    if (running && recoverable && room.isHost) {
+      const saved = await readLatest(resumeSession.token).catch(() => null);
+      if (room !== currentRoom) { candidate.dispose(); return; }
+      if (!saved || !Number.isInteger(saved.frame) || saved.frame < 0 || saved.frame > 0xffffffff ||
+          !candidate.restore(saved.bytes) || candidate.hash() !== saved.hash) {
+        candidate.dispose();
+        currentRoom.signal({type: 'leave'});
+        leave('checkpoint');
+        return;
+      }
+      nextFrame = saved.frame;
+    }
     game = candidate;
     if (!room.isHost) room.send(room.host, control('ready'));
-    status('entered');
+    status(paused ? 'paused' : 'entered');
     updateRoom();
+    synchronize();
   } catch (error) {
-    if (room === currentRoom) {
+    if (room === currentRoom && recoverable && running) {
+      currentRoom.signal({type: 'leave'});
+      leave('checkpoint');
+    } else if (room === currentRoom) {
       console.warn('Cartridge setup failed', error);
       status(error.message === 'core' ? 'core' : 'badRom');
       $('retry').hidden = false;
@@ -383,7 +568,7 @@ $('fullscreen').onclick = () => $('match').requestFullscreen?.().catch(() => {})
 for (const element of document.querySelectorAll('[data-bit]')) {
   const bit = Number(element.dataset.bit);
   element.onpointerdown = event => {
-    if (!running) return;
+    if (!running || paused) return;
     event.preventDefault();
     element.setPointerCapture(event.pointerId);
     setInput('touch', touch | bit);
@@ -395,6 +580,7 @@ for (const element of document.querySelectorAll('[data-bit]')) {
 window.addEventListener('keydown', event => {
   if (!running || !keys[event.code]) return;
   event.preventDefault();
+  if (paused) return;
   setInput('keyboard', keyboard | keys[event.code]);
 });
 window.addEventListener('keyup', event => {
