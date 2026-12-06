@@ -49,13 +49,28 @@ patch --batch --ignore-whitespace -d "$build/$source" -p1 <<'PATCH'
 +			Pline = P + visible_tiles * 8;
 +		}
 PATCH
+patch --batch -d "$build/$source" -p1 <<'PATCH'
+--- a/src/ppu.c
++++ b/src/ppu.c
+@@ -3330,1 +3330,1 @@
+-	{ PPU, 0x4, "PPUR" },
++	{ PPU, sizeof PPU, "PPUR" },
+@@ -3340,1 +3340,1 @@
+-	{ &PPUSPL, 1, "PSPL" },
++	{ &PPUSPL, sizeof PPUSPL, "PSPL" },
+@@ -3355,1 +3355,4 @@
+ 	{ &PPUGenLatch, 1, "PGEN" },
++	{ &PPUGenLatch2, 1, "PGE2" },
++	{ &PPUGenLatch3, 1, "PGE3" },
++	{ UPALRAM, sizeof UPALRAM, "UPAL" },
+PATCH
 tar -czf "$out/fceumm-mod-source.tar.gz" -C "$build" "$source"
 
 cd "$build/$source"
 emmake make -f Makefile.libretro -j2 platform=emscripten AR=emar TARGET=core.a \
   'CC=emcc -fno-common -Wno-error=implicit-function-declaration -Wno-error=int-conversion -sUSE_ZLIB=1'
 
-emcc "$root/p2p/core/bridge.c" -I src/drivers/libretro/libretro-common/include \
+emcc "$root/p2p/core/bridge.c" -I src -I src/drivers/libretro/libretro-common/include \
   src/drivers/libretro/libretro-common/streams/memory_stream.c \
   src/drivers/libretro/libretro-common/compat/compat_snprintf.c \
   -Wl,--whole-archive core.a -Wl,--no-whole-archive -O2 --no-entry -sUSE_ZLIB=1 \

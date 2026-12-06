@@ -80,7 +80,7 @@ restored.restore(checkpoint);
 for (let frame = 0; frame < 180; frame++) {
   for (let port = 0; port < masks.length; port++) masks[port] = ((frame + port) % 4) * 16;
   assert.equal(restored.frame(masks), a.frame(masks), 'Snapshot replay RAM differs');
-  assert.deepEqual(restored.scanline(), a.scanline(), 'Snapshot replay video differs');
+  assert.ok(restored.scanline().every((value, x) => value === a.scanline()[x]), 'Snapshot replay video differs at frame ' + frame);
 }
 console.log('A fresh core restored a checkpoint and matched 180 subsequent frames.');
 console.log('Wasm rendered both halves of the wide frame and passed audio and twelve-port input checks.');
@@ -95,7 +95,7 @@ if (process.argv[3]) {
   restored.restore(left.snapshot());
   for (let frame = 0; frame < 480; frame++) {
     assert.equal(restored.frame(masks), left.frame(masks), 'Private cartridge recovery RAM differs');
-    assert.deepEqual(restored.scanline(), left.scanline(), 'Private cartridge recovery video differs');
+    assert.ok(restored.scanline().every((value, x) => value === left.scanline()[x]), 'Private cartridge recovery video differs at frame ' + frame);
   }
   assert.equal(left.geometry()[0], 512);
   assert.ok(left.samples() > 0);

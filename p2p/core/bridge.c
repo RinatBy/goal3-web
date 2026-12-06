@@ -1,13 +1,44 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <emscripten.h>
 #include "libretro.h"
+#include "fceu-types.h"
+#include "cart.h"
 
 enum { PORTS = 12 };
 static uint8_t pads[PORTS];
 static bool loaded;
+static uint8_t *state_layout;
+static size_t state_size;
+static uint8_t *original_chr;
+static size_t chr_size;
+
+static uint32_t read_le32(const uint8_t *data) {
+    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+        ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+}
+
+static bool valid_state(const uint8_t *data) {
+    if (memcmp(data, state_layout, 16) != 0) return false;
+    for (size_t chunk = 16; chunk < state_size;) {
+        if (state_size - chunk < 5 || memcmp(data + chunk, state_layout + chunk, 5) != 0)
+            return false;
+        size_t end = chunk + 5 + read_le32(state_layout + chunk + 1);
+        if (end > state_size) return false;
+        for (size_t field = chunk + 5; field < end;) {
+            if (end - field < 8 || memcmp(data + field, state_layout + field, 8) != 0)
+                return false;
+            size_t length = read_le32(state_layout + field + 4);
+            if (length > end - field - 8) return false;
+            field += 8 + length;
+        }
+        chunk = end;
+    }
+    return true;
+}
 
 EM_JS(void, deliver_video, (const void *data, unsigned width, unsigned height, size_t pitch), {
     if (Module.onVideo && data) {
@@ -67,6 +98,18 @@ EMSCRIPTEN_KEEPALIVE int goal3_load(const void *rom, size_t length) {
     if (!retro_load_game(&game)) return 0;
     for (unsigned port = 0; port < PORTS; port++)
         retro_set_controller_port_device(port, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 1));
+    state_size = retro_serialize_size();
+    chr_size = CHRsize[0];
+    if (state_size < 16 || state_size > 1024 * 1024 || chr_size > 1024 * 1024 - state_size) return 0;
+    state_layout = malloc(state_size);
+    original_chr = chr_size ? malloc(chr_size) : NULL;
+    if (!state_layout || (chr_size && (!original_chr || !CHRptr[0])) ||
+        !retro_serialize(state_layout, state_size)) {
+        free(state_layout);
+        free(original_chr);
+        return 0;
+    }
+    if (chr_size) memcpy(original_chr, CHRptr[0], chr_size);
     loaded = true;
     return 1;
 }
@@ -79,18 +122,20 @@ EMSCRIPTEN_KEEPALIVE void goal3_frame(const uint8_t *input_masks) {
 }
 
 EMSCRIPTEN_KEEPALIVE size_t goal3_state_size(void) {
-    return loaded ? retro_serialize_size() : 0;
+    return loaded ? state_size + chr_size : 0;
 }
 
-EMSCRIPTEN_KEEPALIVE int goal3_save_state(void *data, size_t size) {
-    return loaded && retro_serialize(data, size);
+EMSCRIPTEN_KEEPALIVE int goal3_save_state(uint8_t *data, size_t size) {
+    if (!loaded || size != state_size + chr_size || !retro_serialize(data, state_size)) return 0;
+    /* This fork can write to cartridge graphics banks. Save only changes to the cartridge. */
+    for (size_t i = 0; i < chr_size; i++) data[state_size + i] = CHRptr[0][i] ^ original_chr[i];
+    return 1;
 }
 
 EMSCRIPTEN_KEEPALIVE int goal3_restore_state(const uint8_t *data, size_t size) {
-    if (!loaded || size < 16 || memcmp(data, "FCS\xff", 4) != 0) return 0;
-    uint32_t payload = (uint32_t)data[4] | ((uint32_t)data[5] << 8) |
-        ((uint32_t)data[6] << 16) | ((uint32_t)data[7] << 24);
-    return payload == size - 16 && retro_unserialize(data, size);
+    if (!loaded || size != state_size + chr_size || !valid_state(data)) return 0;
+    for (size_t i = 0; i < chr_size; i++) CHRptr[0][i] = data[state_size + i] ^ original_chr[i];
+    return retro_unserialize(data, state_size);
 }
 
 EMSCRIPTEN_KEEPALIVE double goal3_fps(void) {
