@@ -63,7 +63,7 @@ try {
   let guestSockets = 0;
   guest.on('websocket', () => guestSockets++);
   await guest.addInitScript(() => {
-    window.testMatch = {hidden: false, blockAnimation: false, draws: 0};
+    window.testMatch = {hidden: false, blockAnimation: false, draws: 0, hiddenPackets: 0};
     Object.defineProperty(document, 'hidden', {get: () => window.testMatch.hidden});
     window.testVisibility = hidden => {
       window.testMatch.hidden = hidden;
@@ -74,6 +74,16 @@ try {
     window.requestAnimationFrame = callback => animationFrame(function run(time) {
       if (window.testMatch.blockAnimation) animationFrame(run);
       else callback(time);
+    });
+    const messages = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'onmessage');
+    Object.defineProperty(RTCDataChannel.prototype, 'onmessage', {
+      ...messages,
+      set(listener) {
+        messages.set.call(this, function (event) {
+          if (document.hidden && event.data instanceof ArrayBuffer) window.testMatch.hiddenPackets++;
+          listener.call(this, event);
+        });
+      }
     });
     const draw = CanvasRenderingContext2D.prototype.putImageData;
     CanvasRenderingContext2D.prototype.putImageData = function (...args) {
@@ -142,10 +152,11 @@ try {
   await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
-  const guestSeat = host.locator('#players .seat').nth(1);
   const socketsAtStart = guestSockets;
-  await guestSeat.getByText('Отошёл', {exact: true}).waitFor();
+  await guest.locator('#match').waitFor();
   await latestFrame(host, 140);
+  assert.ok(await guest.evaluate(() => window.testMatch.hiddenPackets < 10),
+    'The host sends no frame stream to a guest hidden at startup');
   assert.equal(await host.locator('#match-notice').isVisible(), false);
   assert.equal(await guest.locator('#roomcode').textContent(), code);
   await guest.evaluate(() => window.testVisibility(false));
@@ -153,9 +164,13 @@ try {
   await guest.waitForFunction(() => window.testMatch.draws >= 5);
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
-  await guest.evaluate(() => window.testVisibility(true));
-  await guestSeat.getByText('Отошёл', {exact: true}).waitFor();
+  await guest.evaluate(() => {
+    window.testMatch.hiddenPackets = 0;
+    window.testVisibility(true);
+  });
   await latestFrame(host, 300);
+  assert.ok(await guest.evaluate(() => window.testMatch.hiddenPackets < 10),
+    'The host stops forwarding frames to a guest hidden during play');
   assert.equal(await host.locator('#match-notice').isVisible(), false);
   const draws = await guest.evaluate(() => {
     window.testVisibility(false);

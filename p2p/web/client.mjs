@@ -23,7 +23,7 @@ const label = {
   'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.',
   checkpoint: 'Не удалось восстановить матч из сохранения.',
   paused: 'Матч на паузе · восстановление связи',
-  resumed: 'Матч продолжен.', away: 'Отошёл', catchingUp: 'Синхронизируем матч…'
+  resumed: 'Матч продолжен.', catchingUp: 'Синхронизируем матч…'
 };
 
 const PORTS = 12;
@@ -113,8 +113,6 @@ function updateRoom() {
       state.dataset.reconnectAt = player.reconnectAt;
     } else if (player.id === room.id) {
       state.textContent = label[game ? 'ready' : 'needsRom'];
-    } else if (running && room.isHost && awayGuests.has(player.id)) {
-      state.textContent = label.away;
     } else if (room.isHost) {
       state.textContent = label[ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining')];
     } else {
@@ -253,7 +251,6 @@ function beginMatch() {
   const startMessage = JSON.stringify({type: 'start', matchRecovery, guestResync: true});
   start(matchRecovery);
   if (recoverable) checkpoint(performance.now());
-  updateRoom();
   for (const id of connected) if (ready.has(id)) room.send(id, startMessage);
 }
 
@@ -371,7 +368,6 @@ function updateGuestPresence(id, request = 0) {
   remote.delete(id);
   const player = room.room.players.find(player => player.id === id);
   if (player) edges[player.slot - 1] = 0;
-  updateRoom();
 
   const round = outgoingState;
   if (round?.players.includes(id)) {
@@ -405,7 +401,6 @@ async function synchronizeGuest(id, guest) {
   if (!link.send(id, JSON.stringify({type: 'play', sync}))) return;
   for (const frame of frames) if (!link.send(id, frame)) return;
   awayGuests.delete(id);
-  updateRoom();
 }
 
 function clearGuestInput() {
