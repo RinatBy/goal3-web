@@ -17,8 +17,7 @@ const label = {
   slow: 'Соединение слишком медленное.', desync: 'Матч остановлен: состояние игры разошлось.',
   lost: 'Матч остановлен: прервалась связь с ведущим.', match: 'Матч начался.',
   ready: 'Готов', joining: 'Подключение…', needsRom: 'Загружает игру', player: 'Игрок',
-  seat: 'Твоё место', online: 'В комнате', players: 'Игроки',
-  playing: 'В игре', away: 'Отошёл', syncing: 'Синхронизация…', left: 'Вышел',
+  seat: 'Твоё место', online: 'В комнате',
   reconnecting: 'Переподключаемся к комнате…',
   'resume-expired': 'Время на возвращение истекло. Войди в комнату заново.',
   'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.',
@@ -56,10 +55,6 @@ const ready = new Set();
 const connected = new Set();
 const remote = new Map();
 const awayGuests = new Map();
-const matchPlayers = new Map();
-const sentPresence = new Map();
-let peerPresence = {};
-let rosterView = '', playerNoticeTimer;
 const masks = new Uint8Array(PORTS);
 const edges = new Uint8Array(PORTS);
 for (const element of document.querySelectorAll('[data-text]')) element.textContent = label[element.dataset.text];
@@ -79,10 +74,9 @@ function storeSession(value) {
 
 function updateReconnectTimers() {
   const now = performance.now();
-  for (const timer of document.querySelectorAll('[data-reconnect-at]')) {
+  for (const timer of $('players').querySelectorAll('[data-reconnect-at]')) {
     const seconds = Math.max(0, Math.ceil((Number(timer.dataset.reconnectAt) - now) / 1000));
-    const message = (timer.closest('#match-players') ? 'Переподключается' : 'Связь потеряна') + ' · ' + seconds + ' с';
-    if (timer.textContent !== message) timer.textContent = message;
+    timer.textContent = 'Связь потеряна · ' + seconds + ' с';
   }
 
   const notice = $('match-notice');
@@ -130,80 +124,13 @@ function updateRoom() {
   updateReconnectTimers();
 }
 
-function setRosterOpen(open) {
-  $('match-players').hidden = !open;
-  $('toggle-players').setAttribute('aria-expanded', String(open));
-}
-
-function presentPlayers() {
-  const presence = {};
-  if (document.hidden) presence[room.id] = 'away';
-  for (const [id, guest] of awayGuests) presence[id] = guest.request ? 'syncing' : 'away';
-  const message = JSON.stringify({type: 'presence', players: presence});
-  for (const id of connected) {
-    if (sentPresence.get(id) !== message && room.send(id, message, true)) sentPresence.set(id, message);
-  }
-  return presence;
-}
-
-function refreshMatchPlayers() {
-  if (!running || !room?.room) return;
-  const {players} = room.room;
-  const presence = room.isHost ? presentPlayers() : peerPresence;
-  const active = new Map(players.map(player => [player.slot, player]));
-  const departed = [...matchPlayers.values()].filter(player => !player.left && !active.has(player.slot));
-  for (const player of departed) matchPlayers.set(player.slot, {...player, left: true});
-  for (const [slot, player] of active) matchPlayers.set(slot, player);
-
-  if (departed.length) {
-    const notice = $('player-notice');
-    notice.textContent = departed.map(({name, slot}) => name || label.player + ' ' + slot).join(', ') +
-      (departed.length === 1 ? ' вышел из игры' : ' вышли из игры');
-    notice.hidden = false;
-    clearTimeout(playerNoticeTimer);
-    playerNoticeTimer = setTimeout(() => { notice.hidden = true; }, 7000);
-  }
-
-  const rows = [...matchPlayers.values()].sort((a, b) => a.slot - b.slot).map(player => {
-    const mine = player.id === room.id;
-    let state = 'playing';
-    if (player.left) state = 'left';
-    else if (player.reconnectAt !== undefined) state = 'reconnecting';
-    else if (mine && !room.isHost && guestSync) state = document.hidden ? 'away' : 'syncing';
-    else state = presence[player.id] || state;
-    return {name: player.slot + '. ' + (player.name || label.player), mine, state, reconnectAt: player.reconnectAt};
-  });
-  const view = JSON.stringify(rows);
-  if (view === rosterView) return;
-  rosterView = view;
-  $('match-players').replaceChildren(...rows.map(({name, mine, state, reconnectAt}) => {
-    const item = document.createElement('li');
-    item.className = state + (mine ? ' mine' : '');
-    const playerName = document.createElement('b');
-    playerName.textContent = name;
-    playerName.title = name;
-    const caption = document.createElement('span');
-    if (state === 'reconnecting') caption.dataset.reconnectAt = reconnectAt;
-    else caption.textContent = label[state];
-    item.append(playerName, caption);
-    return item;
-  }));
-}
-
 function leave(message = '', keepSession = false) {
   clearTimeout(retryTimer);
   if (!keepSession) {
     retryUntil = 0;
     if (resumeSession?.token) void discardLatest(resumeSession.token).catch(() => {});
     storeSession(null);
-    matchPlayers.clear();
-    setRosterOpen(false);
   }
-  sentPresence.clear();
-  peerPresence = {};
-  rosterView = '';
-  clearTimeout(playerNoticeTimer);
-  $('player-notice').hidden = true;
   cancelSync();
   incomingState = guestSync = null;
   guestResync = false;
@@ -284,8 +211,6 @@ function enter(type) {
         ready.delete(id);
         remote.delete(id);
         awayGuests.delete(id);
-        sentPresence.delete(id);
-        if (!room.isHost) peerPresence = {};
         if (error) status(error);
         if (recoverable && running) {
           cancelSync();
@@ -342,8 +267,6 @@ function start(matchRecovery, restoring = false) {
   lastPacket = nextAt;
   $('lobby').hidden = true;
   $('match').hidden = false;
-  refreshMatchPlayers();
-  updateReconnectTimers();
   $('screen').focus();
   status(restoring ? 'paused' : 'match');
 }
@@ -574,14 +497,6 @@ function peerData(id, payload) {
         outgoingState.pending.delete(id);
         finishSync(outgoingState);
       }
-    } else if (id === room.host && data.type === 'presence') {
-      const players = data.players;
-      if (!players || typeof players !== 'object') return;
-      peerPresence = Object.fromEntries(room.room.players.flatMap(({id}) => {
-        const state = players[id];
-        return state === 'away' || state === 'syncing' ? [[id, state]] : [];
-      }));
-      refreshMatchPlayers();
     } else if (id === room.host && game) {
       if (data.type === 'start' && !running) {
         guestResync = data.guestResync === true;
@@ -799,11 +714,6 @@ $('sound').onclick = async () => {
     if (game === currentGame) button.disabled = false;
   }
 };
-$('toggle-players').onclick = () => {
-  setRosterOpen($('match-players').hidden);
-  refreshMatchPlayers();
-  updateReconnectTimers();
-};
 $('fullscreen').onclick = () => {
   if (document.fullscreenElement === $('match')) {
     document.exitFullscreen().catch(() => {});
@@ -840,10 +750,7 @@ window.addEventListener('blur', () => {
   keyboard = touch = pad = 0;
   sendInput(true);
 });
-document.addEventListener('visibilitychange', () => {
-  updateGuestVisibility();
-  refreshMatchPlayers();
-});
+document.addEventListener('visibilitychange', updateGuestVisibility);
 window.addEventListener('pagehide', () => room?.close());
 window.addEventListener('pageshow', event => {
   if (event.persisted && resumeSession && room?.closed) reconnect();
@@ -859,8 +766,5 @@ try {
   // A fresh tab can join by code.
 }
 setInterval(() => sendInput(true), 120);
-setInterval(() => {
-  refreshMatchPlayers();
-  updateReconnectTimers();
-}, 250);
+setInterval(updateReconnectTimers, 250);
 requestAnimationFrame(tick);

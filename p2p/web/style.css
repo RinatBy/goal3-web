@@ -261,62 +261,6 @@ canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 .menu-hover-hint.compact { padding: 4px 6px; font-size: 12px; }
 
-#match { position: relative; }
-
-#match .touch { position: relative; }
-
-#match-players,
-#player-notice {
-  position: absolute;
-  z-index: 1;
-  width: min(320px, calc(100% - 24px));
-  margin: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  color: #f7fae8;
-}
-
-#match-players {
-  bottom: calc(100% + 6px);
-  right: 12px;
-  max-height: min(220px, 30vh);
-  overflow: auto;
-  padding: 6px;
-  list-style: none;
-  overscroll-behavior: contain;
-}
-
-#match-players li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: baseline;
-  padding: 5px 8px;
-  color: var(--muted);
-  font-size: 14px;
-}
-
-#match-players li + li { border-top: 1px solid var(--border); }
-#match-players b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#match-players .mine b { color: var(--accent); }
-#match-players .playing span { color: #d9e69c; }
-#match-players :is(.reconnecting, .left) span { color: #ffb8ad; }
-#match-players .reconnecting span { font-variant-numeric: tabular-nums; }
-
-#player-notice {
-  top: 12px;
-  right: 12px;
-  padding: 7px 10px;
-  border-color: #e5857e;
-  color: #ffded8;
-  font-size: 14px;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-}
-
-#match:has(#match-notice:not([hidden])) #player-notice { top: 54px; }
-
 .toolbar { margin: 12px 0; }
 
 .keyboard-guide {

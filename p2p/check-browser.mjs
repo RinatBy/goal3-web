@@ -154,15 +154,6 @@ try {
       assert.ok(layout.dpad.right <= layout.game.left);
       assert.ok(layout.tools.top >= Math.max(layout.dpad.bottom, layout.game.bottom));
     }
-    const roster = host.locator('#match-players');
-    const toggle = host.getByRole('button', {name: 'Игроки', exact: true});
-    await toggle.click();
-    await roster.getByText('В игре', {exact: true}).waitFor();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-    const bounds = await roster.boundingBox();
-    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width + 1);
-    await toggle.click();
-    await roster.waitFor({state: 'hidden'});
     await exit.click();
     await enter.waitFor();
     assert.equal(await host.evaluate(() => document.fullscreenElement), null);
@@ -175,51 +166,89 @@ try {
     fixture.className = 'screen';
     fixture.style.width = '1026px';
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 224;
     fixture.append(canvas);
     document.body.append(fixture);
     const hover = attachMenuHover(canvas);
     const hint = fixture.querySelector('.menu-hover-hint');
-    const menu = new Uint16Array(canvas.width * canvas.height).fill(0x0166);
-    for (const [left, top] of [[48, 16], [68, 17], [154, 17], [48, 177], [75, 177]]) {
-      menu.fill(0xad75, top * canvas.width + 128 + left, top * canvas.width + 136 + left);
-    }
-    const match = new Uint16Array(menu.length).fill(0x07e0);
-    const move = (x, y, image) => {
+    const mode = [[48, 16], [68, 17], [154, 17], [48, 177], [75, 177]];
+    // Bright lettering at the positions visible in the three menu captures.
+    const teams = [[64, 18], [85, 18], [60, 50], [162, 50]];
+    const field = [[64, 24], [92, 24], [64, 88], [93, 88], [32, 152], [52, 152]];
+    const locker = [[74, 16], [142, 17], [54, 138], [148, 138], [53, 185], [150, 185]];
+    const frame = (letters, width = 512, height = 224, left = 128) => {
+      const stride = width + 8;
+      const image = new Uint16Array(stride * height);
+      const top = (height - 224) / 2;
+      for (let y = 0; y < 224; y++) image.fill(0x0167, (y + top) * stride + left, (y + top) * stride + left + 256);
+      for (const [x, y] of letters) {
+        const offset = (y + top) * stride + left + x;
+        image.fill(0xad75, offset, offset + 8);
+      }
+      return {image, width, height, stride, left, top};
+    };
+    const draw = ({image, width, height, stride}) => hover.frame(image, width, height, stride);
+    const move = (x, y, {left, top}) => {
       const bounds = canvas.getBoundingClientRect();
       const scale = bounds.width / canvas.width;
       canvas.dispatchEvent(new PointerEvent('pointermove', {
-        pointerType: 'mouse', clientX: bounds.left + (128 + x) * scale, clientY: bounds.top + y * scale
+        pointerType: 'mouse', clientX: bounds.left + (left + x) * scale, clientY: bounds.top + (top + y) * scale
       }));
-      hover.frame(image, canvas.width, canvas.height, canvas.width);
+      return hint.hidden ? '' : hint.textContent;
     };
-    move(90, 83, menu);
-    const versus = hint.hidden ? '' : hint.textContent;
+    const show = (x, y, screen) => {
+      canvas.dispatchEvent(new PointerEvent('pointerleave'));
+      canvas.width = screen.width;
+      canvas.height = screen.height;
+      move(x, y, screen);
+      draw(screen);
+      return hint.hidden ? '' : hint.textContent;
+    };
+
+    const modeFrame = frame(mode);
+    const versus = show(90, 83, modeFrame);
     const hintPosition = hint.getBoundingClientRect();
     const gameRight = canvas.getBoundingClientRect().left + canvas.clientWidth * 0.75;
     const inRightBand = hintPosition.left >= gameRight && hintPosition.right <= fixture.getBoundingClientRect().right;
     const passThrough = getComputedStyle(hint).pointerEvents === 'none';
-    move(135, 205, menu);
-    const difficulty = hint.hidden ? '' : hint.textContent;
+    const difficulty = move(135, 205, modeFrame);
+    const teamsFrame = frame(teams);
+    const teamLeft = show(71, 76, teamsFrame);
+    const teamRight = move(177, 108, teamsFrame);
+    const fieldFrame = frame(field);
+    const region = show(150, 49, fieldFrame);
+    const surface = move(129, 112, fieldFrame);
+    const condition = move(195, 175, fieldFrame);
+    const lockerFrame = frame(locker);
+    const tactics = show(72, 140, lockerFrame);
+    const weather = move(167, 140, lockerFrame);
+    const kickoff = move(75, 187, lockerFrame);
+    const song = move(176, 187, lockerFrame);
+
     await new Promise(resolve => setTimeout(resolve, 150));
-    hover.frame(match, canvas.width, canvas.height, canvas.width);
+    draw(frame([]));
     const hiddenInMatch = hint.hidden;
-    move(0, 0, menu);
-    fixture.style.width = '524px';
-    move(95, 43, menu);
-    const leagueAtHalfScale = hint.hidden ? '' : hint.textContent;
+    fixture.style.width = '292px';
+    const narrow = frame(field, 256, 240, 0);
+    const onNarrowScreen = show(108, 50, narrow);
+    const narrowBounds = hint.getBoundingClientRect();
+    const screenBounds = fixture.getBoundingClientRect();
+    const fitsNarrowScreen = narrowBounds.left >= screenBounds.left && narrowBounds.right <= screenBounds.right;
+    const shifted = frame(teams, 512, 224, 256);
+    const onRightHalf = show(175, 61, shifted);
     hover.dispose();
     const removed = !fixture.querySelector('.menu-hover-hint');
     fixture.remove();
-    return {versus, difficulty, leagueAtHalfScale, inRightBand, passThrough, hiddenInMatch, removed};
+    return {versus, difficulty, teamLeft, teamRight, region, surface, condition, tactics, weather, kickoff, song,
+      inRightBand, passThrough, hiddenInMatch, onNarrowScreen, fitsNarrowScreen, onRightHalf, removed};
   });
   assert.deepEqual(menuHover, {
     versus: 'Матч вдвоём — игра друг против друга', difficulty: 'Обычная сложность',
-    leagueAtHalfScale: 'Лига Nekketsu — игра на одного',
-    inRightBand: true, passThrough: true, hiddenInMatch: true, removed: true
+    teamLeft: 'Италия', teamRight: 'Аргентина', region: 'Южная Америка', surface: 'Земля', condition: 'Ужасное',
+    tactics: 'Обсуждение тактики', weather: 'Прогноз погоды', kickoff: 'Начать матч', song: 'Песня болельщиков',
+    inRightBand: true, passThrough: true, hiddenInMatch: true, onNarrowScreen: 'Африка',
+    fitsNarrowScreen: true, onRightHalf: 'Неккэцу', removed: true
   });
-  console.log('Prepared menu hints followed their rows, stayed outside the playfield, and cleared on a match frame.');
+  console.log('Russian hover hints passed on all four menus and stayed inside narrow game windows.');
   const sound = host.locator('#sound');
   const soundOn = host.getByRole('button', {name: 'Включить звук', exact: true});
   const soundOff = host.getByRole('button', {name: 'Выключить звук', exact: true});
@@ -285,23 +314,11 @@ try {
   await reloadLobby(guest, host, 2);
   await reloadLobby(host, guest, 1);
   console.log('Both browsers returned to the same lobby and seat after reload.');
-  const observer = await browser.newPage();
-  observer.on('pageerror', error => errors.push(error.message));
-  await observer.goto(site);
-  await observer.locator('#name').fill('Наблюдатель');
-  await observer.locator('#code').fill(code);
-  await observer.locator('#join').click();
-  await host.locator('#players .seat').nth(2).getByText('Готов', {exact: true}).waitFor();
   await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
   const socketsAtStart = guestSockets;
   await guest.locator('#match').waitFor();
-  await observer.locator('#match').waitFor();
-  for (const page of [host, observer]) {
-    await page.getByRole('button', {name: 'Игроки', exact: true}).click();
-    await page.locator('#match-players li').nth(1).getByText('Отошёл', {exact: true}).waitFor();
-  }
   await latestFrame(host, 140);
   assert.ok(await guest.evaluate(() => window.testMatch.hiddenPackets < 10),
     'The host sends no frame stream to a guest hidden at startup');
@@ -312,7 +329,6 @@ try {
   await guest.waitForFunction(() => window.testMatch.draws >= 5);
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
-  await observer.locator('#match-players li').nth(1).getByText('В игре', {exact: true}).waitFor();
   await guest.evaluate(() => {
     window.testMatch.hiddenPackets = 0;
     window.testVisibility(true);
@@ -346,12 +362,6 @@ try {
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await host.locator('#match-notice').isVisible(), false);
   console.log('The guest kept its seat while hidden at startup, in play, and after a stalled frame loop.');
-  await observer.locator('#leave').click();
-  await host.locator('#player-notice').getByText('Наблюдатель вышел из игры', {exact: true}).waitFor();
-  await host.locator('#match-players li').nth(2).getByText('Вышел', {exact: true}).waitFor();
-  await guest.getByRole('button', {name: 'Игроки', exact: true}).click();
-  await guest.locator('#match-players li').nth(2).getByText('Вышел', {exact: true}).waitFor();
-  await observer.close();
   for (const page of pages) await page.waitForFunction(() => {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
@@ -382,12 +392,8 @@ try {
   }
 
   async function reloadMatch(player, observer, seat) {
-    if (!await observer.locator('#match-players').isVisible()) {
-      await observer.getByRole('button', {name: 'Игроки', exact: true}).click();
-    }
     await Promise.all([
       observer.locator('#match-notice').waitFor({state: 'visible'}),
-      observer.locator('#match-players').getByText(/Переподключается · [0-9]+ с/).waitFor(),
       player.reload({waitUntil: 'domcontentloaded'})
     ]);
     for (const page of [player, observer]) {
