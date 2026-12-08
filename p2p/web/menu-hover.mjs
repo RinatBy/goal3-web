@@ -30,8 +30,10 @@ const menus = [
     ]
   },
   {
-    // The title and dotted lines under both player-number headings stay fixed.
-    letters: [[62, 12, 73, 25], [80, 14, 111, 25], [55, 48, 105, 53], [158, 48, 209, 53]],
+    // Require both player-number headings above the dots. The song list has
+    // a similar dotted separator, but no lettering in the left heading area.
+    letters: [[62, 12, 73, 25], [80, 14, 111, 25], [55, 38, 79, 48], [158, 38, 183, 48],
+      [55, 48, 105, 53], [158, 48, 209, 53]],
     options: [
       [62, 10, 188, 26, 'Матч друг против друга'],
       [55, 37, 106, 53, 'Игроки 1 и 3'],

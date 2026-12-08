@@ -170,9 +170,11 @@ try {
     document.body.append(fixture);
     const hover = attachMenuHover(canvas);
     const hint = fixture.querySelector('.menu-hover-hint');
+    const highlight = fixture.querySelector('.menu-hover-highlight');
     const mode = [[48, 16], [68, 17], [154, 17], [48, 177], [75, 177]];
     // Bright lettering at the positions visible in the three menu captures.
-    const teams = [[64, 18], [85, 18], [60, 50], [162, 50]];
+    const teams = [[64, 18], [85, 18], [60, 42], [162, 42], [60, 50], [162, 50]];
+    const songs = [[64, 19], [85, 19], [81, 41], [162, 41], [82, 51], [162, 51], [220, 51]];
     const field = [[64, 24], [92, 24], [64, 88], [93, 88], [32, 152], [52, 152]];
     const locker = [[74, 16], [142, 17], [54, 138], [148, 138], [53, 185], [150, 185]];
     const frame = (letters, width = 512, height = 224, left = 128) => {
@@ -214,6 +216,13 @@ try {
     const teamsFrame = frame(teams);
     const teamLeft = show(71, 76, teamsFrame);
     const teamRight = move(177, 108, teamsFrame);
+    const songsFrame = frame(songs);
+    const teamBeforeSongs = move(176, 61, teamsFrame);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    draw(songsFrame);
+    const clearedOnSongs = hint.hidden && highlight.hidden;
+    const songsOnEntry = show(176, 61, songsFrame);
+    const teamAfterSongs = show(176, 61, teamsFrame);
     const fieldFrame = frame(field);
     const region = show(150, 49, fieldFrame);
     const surface = move(129, 112, fieldFrame);
@@ -239,14 +248,16 @@ try {
     const removed = !fixture.querySelector('.menu-hover-hint');
     fixture.remove();
     return {versus, difficulty, teamLeft, teamRight, region, surface, condition, tactics, weather, kickoff, song,
-      inRightBand, passThrough, hiddenInMatch, onNarrowScreen, fitsNarrowScreen, onRightHalf, removed};
+      inRightBand, passThrough, hiddenInMatch, onNarrowScreen, fitsNarrowScreen, onRightHalf, removed,
+      teamBeforeSongs, clearedOnSongs, songsOnEntry, teamAfterSongs};
   });
   assert.deepEqual(menuHover, {
     versus: 'Матч вдвоём — игра друг против друга', difficulty: 'Обычная сложность',
     teamLeft: 'Италия', teamRight: 'Аргентина', region: 'Южная Америка', surface: 'Земля', condition: 'Ужасное',
     tactics: 'Обсуждение тактики', weather: 'Прогноз погоды', kickoff: 'Начать матч', song: 'Песня болельщиков',
     inRightBand: true, passThrough: true, hiddenInMatch: true, onNarrowScreen: 'Африка',
-    fitsNarrowScreen: true, onRightHalf: 'Неккэцу', removed: true
+    fitsNarrowScreen: true, onRightHalf: 'Неккэцу', removed: true,
+    teamBeforeSongs: 'Неккэцу', clearedOnSongs: true, songsOnEntry: '', teamAfterSongs: 'Неккэцу'
   });
   console.log('Russian hover hints passed on all four menus and stayed inside narrow game windows.');
   const sound = host.locator('#sound');
