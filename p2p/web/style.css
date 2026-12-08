@@ -151,11 +151,20 @@ button.primary:hover:not(:disabled) { background: #f3fbac; }
 .entry-actions,
 .join {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
   align-items: end;
-  gap: 12px;
 }
-.join { grid-template-columns: minmax(0, 1fr) auto; }
+
+.entry-actions {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 20px;
+}
+
+.join {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  padding-inline-start: 20px;
+  border-inline-start: 1px solid var(--border);
+}
 
 #code,
 #roomcode {
@@ -502,8 +511,13 @@ footer a { color: #d7e5b4; text-underline-offset: 3px; }
   body::before {
     background-position: center, center, 60% center;
   }
-  .entry-actions { grid-template-columns: minmax(0, 1fr); }
-  .entry-actions > button { justify-self: stretch; }
+  .entry-actions { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .entry-actions > button { justify-self: start; }
+  .join {
+    padding: 12px 0 0;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
   .roomline { padding: 10px 12px; }
   .roomline strong { font-size: 16px; }
   .room-actions button { padding-inline: 9px; font-size: 14px; }

@@ -106,6 +106,27 @@ try {
   });
   await guest.reload({waitUntil: 'domcontentloaded'});
   await guest.setViewportSize({width: 360, height: 740});
+  for (const [page, compact] of [[host, false], [guest, true]]) {
+    const {name, create, form, code, join, sideBorder, topBorder, fits} = await page.evaluate(() => {
+      const area = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
+      const divider = getComputedStyle(document.getElementById('join-form'));
+      return {
+        name: area('#name'), create: area('#create'), form: area('#join-form'),
+        code: area('#code'), join: area('#join'),
+        sideBorder: divider.borderInlineStartWidth, topBorder: divider.borderBlockStartWidth,
+        fits: document.documentElement.scrollWidth <= innerWidth
+      };
+    });
+    assert.ok(fits && name.bottom < create.top && name.bottom < form.top);
+    assert.ok(code.width >= 120 && code.right < join.left && Math.abs(code.bottom - join.bottom) <= 1);
+    if (compact) {
+      assert.equal(topBorder, '1px');
+      assert.ok(create.bottom < form.top && Math.abs(create.left - form.left) <= 1);
+    } else {
+      assert.equal(sideBorder, '1px');
+      assert.ok(create.right < form.left && Math.abs(create.bottom - join.bottom) <= 1);
+    }
+  }
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
   assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
