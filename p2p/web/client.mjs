@@ -197,13 +197,13 @@ function leave(message = '', keepSession = false) {
     if (resumeSession?.token) void discardLatest(resumeSession.token).catch(() => {});
     storeSession(null);
     matchPlayers.clear();
+    setRosterOpen(false);
   }
   sentPresence.clear();
   peerPresence = {};
   rosterView = '';
   clearTimeout(playerNoticeTimer);
   $('player-notice').hidden = true;
-  setRosterOpen(false);
   cancelSync();
   incomingState = guestSync = null;
   guestResync = false;
@@ -343,6 +343,7 @@ function start(matchRecovery, restoring = false) {
   $('lobby').hidden = true;
   $('match').hidden = false;
   refreshMatchPlayers();
+  updateReconnectTimers();
   $('screen').focus();
   status(restoring ? 'paused' : 'match');
 }
