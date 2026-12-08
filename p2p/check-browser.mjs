@@ -154,6 +154,15 @@ try {
       assert.ok(layout.dpad.right <= layout.game.left);
       assert.ok(layout.tools.top >= Math.max(layout.dpad.bottom, layout.game.bottom));
     }
+    const roster = host.locator('#match-players');
+    const toggle = host.getByRole('button', {name: 'Игроки', exact: true});
+    await toggle.click();
+    await roster.getByText('В игре', {exact: true}).waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    const bounds = await roster.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= viewport.width + 1);
+    await toggle.click();
+    await roster.waitFor({state: 'hidden'});
     await exit.click();
     await enter.waitFor();
     assert.equal(await host.evaluate(() => document.fullscreenElement), null);
@@ -276,11 +285,23 @@ try {
   await reloadLobby(guest, host, 2);
   await reloadLobby(host, guest, 1);
   console.log('Both browsers returned to the same lobby and seat after reload.');
+  const observer = await browser.newPage();
+  observer.on('pageerror', error => errors.push(error.message));
+  await observer.goto(site);
+  await observer.locator('#name').fill('Наблюдатель');
+  await observer.locator('#code').fill(code);
+  await observer.locator('#join').click();
+  await host.locator('#players .seat').nth(2).getByText('Готов', {exact: true}).waitFor();
   await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
   const socketsAtStart = guestSockets;
   await guest.locator('#match').waitFor();
+  await observer.locator('#match').waitFor();
+  for (const page of [host, observer]) {
+    await page.getByRole('button', {name: 'Игроки', exact: true}).click();
+    await page.locator('#match-players li').nth(1).getByText('Отошёл', {exact: true}).waitFor();
+  }
   await latestFrame(host, 140);
   assert.ok(await guest.evaluate(() => window.testMatch.hiddenPackets < 10),
     'The host sends no frame stream to a guest hidden at startup');
@@ -291,6 +312,7 @@ try {
   await guest.waitForFunction(() => window.testMatch.draws >= 5);
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
+  await observer.locator('#match-players li').nth(1).getByText('В игре', {exact: true}).waitFor();
   await guest.evaluate(() => {
     window.testMatch.hiddenPackets = 0;
     window.testVisibility(true);
@@ -324,6 +346,12 @@ try {
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await host.locator('#match-notice').isVisible(), false);
   console.log('The guest kept its seat while hidden at startup, in play, and after a stalled frame loop.');
+  await observer.locator('#leave').click();
+  await host.locator('#player-notice').getByText('Наблюдатель вышел из игры', {exact: true}).waitFor();
+  await host.locator('#match-players li').nth(2).getByText('Вышел', {exact: true}).waitFor();
+  await guest.getByRole('button', {name: 'Игроки', exact: true}).click();
+  await guest.locator('#match-players li').nth(2).getByText('Вышел', {exact: true}).waitFor();
+  await observer.close();
   for (const page of pages) await page.waitForFunction(() => {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
@@ -354,8 +382,12 @@ try {
   }
 
   async function reloadMatch(player, observer, seat) {
+    if (!await observer.locator('#match-players').isVisible()) {
+      await observer.getByRole('button', {name: 'Игроки', exact: true}).click();
+    }
     await Promise.all([
       observer.locator('#match-notice').waitFor({state: 'visible'}),
+      observer.locator('#match-players').getByText(/Переподключается · [0-9]+ с/).waitFor(),
       player.reload({waitUntil: 'domcontentloaded'})
     ]);
     for (const page of [player, observer]) {
