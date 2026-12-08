@@ -118,6 +118,48 @@ try {
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
   });
   console.log('The host started a match alone and rendered a frame.');
+  for (const viewport of [{width: 1920, height: 1080}, {width: 390, height: 720}]) {
+    await host.setViewportSize(viewport);
+    const enter = host.getByRole('button', {name: 'На весь экран', exact: true});
+    const exit = host.getByRole('button', {name: 'Выйти из полноэкранного режима', exact: true});
+    await enter.click();
+    await exit.waitFor();
+    const layout = await host.evaluate(() => {
+      const match = document.fullscreenElement;
+      const area = selector => {
+        const {left, top, right, bottom, height} = match.querySelector(selector).getBoundingClientRect();
+        return {left, top, right, bottom, height};
+      };
+      return {
+        full: match.getBoundingClientRect().toJSON(),
+        screen: area('.screen'), panel: area('.touch'), tools: area('.match-tools'),
+        dpad: area('.dpad'), game: area('.game-buttons'),
+        scrolling: match.scrollHeight > match.clientHeight + 1 ||
+          match.scrollWidth > match.clientWidth + 1,
+        scale: getComputedStyle(match.querySelector('canvas')).objectFit
+      };
+    });
+    const close = (actual, expected) => assert.ok(Math.abs(actual - expected) <= 1);
+    close(layout.screen.left, layout.full.left);
+    close(layout.screen.right, layout.full.right);
+    close(layout.screen.bottom, layout.panel.top);
+    close(layout.panel.bottom, layout.full.bottom);
+    assert.equal(layout.scale, 'contain');
+    assert.equal(layout.scrolling, false);
+    if (viewport.width > 760) {
+      assert.ok(layout.screen.height > layout.full.height * 0.8);
+      assert.ok(layout.dpad.right <= layout.tools.left);
+      assert.ok(layout.tools.right <= layout.game.left);
+    } else {
+      assert.ok(layout.dpad.right <= layout.game.left);
+      assert.ok(layout.tools.top >= Math.max(layout.dpad.bottom, layout.game.bottom));
+    }
+    await exit.click();
+    await enter.waitFor();
+    assert.equal(await host.evaluate(() => document.fullscreenElement), null);
+  }
+  await host.setViewportSize({width: 1280, height: 720});
+  console.log('Fullscreen fitted both displays, kept the game proportions, and returned to the page.');
   const sound = host.locator('#sound');
   const soundOn = host.getByRole('button', {name: 'Включить звук', exact: true});
   const soundOff = host.getByRole('button', {name: 'Выключить звук', exact: true});

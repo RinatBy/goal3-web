@@ -6,7 +6,7 @@ const label = {
   name: 'Твоё имя', create: 'Создать комнату', 'room-code': 'Код комнаты', join: 'Войти',
   room: 'Комната', invite: 'Скопировать приглашение', leave: 'Выйти',
   retry: '\u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0443', start: 'Начать матч', sound: 'Включить звук',
-  mute: 'Выключить звук', fullscreen: 'На весь экран',
+  mute: 'Выключить звук', fullscreen: 'На весь экран', exitFullscreen: 'Выйти из полноэкранного режима',
   connection: 'Не удалось подключиться к серверу комнат.', direct: 'Прямое соединение не установлено.',
   entered: 'Когда все будут готовы, ведущий сможет начать матч.',
   loading: 'Загружаем игру…', badRom: 'Не удалось загрузить файл игры.',
@@ -714,7 +714,17 @@ $('sound').onclick = async () => {
     if (game === currentGame) button.disabled = false;
   }
 };
-$('fullscreen').onclick = () => $('match').requestFullscreen?.().catch(() => {});
+$('fullscreen').onclick = () => {
+  if (document.fullscreenElement === $('match')) {
+    document.exitFullscreen().catch(() => {});
+  } else {
+    $('match').requestFullscreen?.().catch(() => {});
+  }
+};
+document.addEventListener('fullscreenchange', () => {
+  const active = document.fullscreenElement === $('match');
+  $('fullscreen').textContent = label[active ? 'exitFullscreen' : 'fullscreen'];
+});
 for (const element of document.querySelectorAll('[data-bit]')) {
   const bit = Number(element.dataset.bit);
   element.onpointerdown = event => {

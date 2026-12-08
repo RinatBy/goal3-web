@@ -39,18 +39,20 @@
     <div id="match" hidden>
       <p id="match-notice" hidden></p>
       <div class="screen"><canvas id="screen" width="256" height="240" tabindex="0"></canvas></div>
-      <div class="toolbar">
-        <button id="sound" data-text="sound"></button>
-        <button id="fullscreen" data-text="fullscreen"></button>
-      </div>
-      <ul class="keyboard-guide" aria-label="Управление с клавиатуры">
-        <li><kbd aria-label="Стрелки">↑ ↓ ← →</kbd><span>Движение</span></li>
-        <li><kbd>Z</kbd><span>A</span></li>
-        <li><kbd>X</kbd><span>B</span></li>
-        <li><kbd>Enter</kbd><span>START</span></li>
-        <li><kbd>Shift</kbd><span>SELECT</span></li>
-      </ul>
       <div class="touch">
+        <div class="match-tools">
+          <div class="toolbar">
+            <button id="sound" data-text="sound"></button>
+            <button id="fullscreen" data-text="fullscreen"></button>
+          </div>
+          <ul class="keyboard-guide" aria-label="Управление с клавиатуры">
+            <li><kbd aria-label="Стрелки">↑ ↓ ← →</kbd><span>Движение</span></li>
+            <li><kbd>Z</kbd><span>A</span></li>
+            <li><kbd>X</kbd><span>B</span></li>
+            <li><kbd>Enter</kbd><span>START</span></li>
+            <li><kbd>Shift</kbd><span>SELECT</span></li>
+          </ul>
+        </div>
         <div class="dpad">
           <button data-bit="1" class="up" aria-label="Вверх">↑</button>
           <button data-bit="4" class="left" aria-label="Влево">←</button>
