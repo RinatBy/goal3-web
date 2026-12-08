@@ -1,4 +1,5 @@
 import createCore from './goal3-core.mjs';
+import {attachMenuHover} from './menu-hover.mjs';
 
 const ROM_SHA256 = '14051a7d4b3a4608263f267c7b306411582b227863205f1d79167bd3c6921628';
 const PORTS = 12;
@@ -35,6 +36,7 @@ export async function fetchRom(signalUrl, ticket, signal) {
 export async function loadGame(bytes, canvas) {
   const context = canvas.getContext('2d', {alpha: false});
   let image;
+  let menuHover;
   let audio;
   let output;
   let audioTime = 0;
@@ -59,6 +61,7 @@ export async function loadGame(bytes, canvas) {
         }
       }
       context.putImageData(image, 0, 0);
+      menuHover?.frame(pixels, width, height, stride);
     },
     onAudio(samples) {
       if (audio?.state !== 'running' || output.gain.value === 0 || samples.length === 0) return;
@@ -87,6 +90,7 @@ export async function loadGame(bytes, canvas) {
   if (!statePointer) throw new Error('core');
   const fps = core._goal3_fps();
   audioRate = core._goal3_audio_rate();
+  menuHover = attachMenuHover(canvas);
   return {
     fps,
     frame(masks) {
@@ -120,6 +124,7 @@ export async function loadGame(bytes, canvas) {
       return true;
     },
     dispose() {
+      menuHover?.dispose();
       if (audio) void audio.close();
     }
   };

@@ -238,6 +238,29 @@ canvas {
 }
 canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+.screen:has(.menu-hover-highlight) { position: relative; }
+.menu-hover-highlight,
+.menu-hover-hint {
+  position: absolute;
+  pointer-events: none;
+}
+.menu-hover-highlight {
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: #e8f27816;
+}
+.menu-hover-hint {
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #15241b;
+  color: #f7fae8;
+  font-size: 15px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.menu-hover-hint.compact { padding: 4px 6px; font-size: 12px; }
+
 .toolbar { margin: 12px 0; }
 
 .keyboard-guide {

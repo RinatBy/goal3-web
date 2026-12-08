@@ -15,7 +15,7 @@ const site = 'http://127.0.0.1:8095/';
 const webroot = resolve(process.argv[2] || '_p2p');
 const mime = {html: 'text/html', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm'};
 const files = [
-  'index.html', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'style.css',
+  'index.html', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'menu-hover.mjs', 'style.css',
   'goal3-core.mjs', 'goal3-core.wasm', 'checkpoint.mjs'
 ];
 const web = createServer(async (req, res) => {
@@ -160,6 +160,57 @@ try {
   }
   await host.setViewportSize({width: 1280, height: 720});
   console.log('Fullscreen fitted both displays, kept the game proportions, and returned to the page.');
+  const menuHover = await host.evaluate(async () => {
+    const {attachMenuHover} = await import('/menu-hover.mjs');
+    const fixture = document.createElement('div');
+    fixture.className = 'screen';
+    fixture.style.width = '1026px';
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 224;
+    fixture.append(canvas);
+    document.body.append(fixture);
+    const hover = attachMenuHover(canvas);
+    const hint = fixture.querySelector('.menu-hover-hint');
+    const menu = new Uint16Array(canvas.width * canvas.height).fill(0x0166);
+    for (const [left, top] of [[48, 16], [68, 17], [154, 17], [48, 177], [75, 177]]) {
+      menu.fill(0xad75, top * canvas.width + 128 + left, top * canvas.width + 136 + left);
+    }
+    const match = new Uint16Array(menu.length).fill(0x07e0);
+    const move = (x, y, image) => {
+      const bounds = canvas.getBoundingClientRect();
+      const scale = bounds.width / canvas.width;
+      canvas.dispatchEvent(new PointerEvent('pointermove', {
+        pointerType: 'mouse', clientX: bounds.left + (128 + x) * scale, clientY: bounds.top + y * scale
+      }));
+      hover.frame(image, canvas.width, canvas.height, canvas.width);
+    };
+    move(90, 83, menu);
+    const versus = hint.hidden ? '' : hint.textContent;
+    const hintPosition = hint.getBoundingClientRect();
+    const gameRight = canvas.getBoundingClientRect().left + canvas.clientWidth * 0.75;
+    const inRightBand = hintPosition.left >= gameRight && hintPosition.right <= fixture.getBoundingClientRect().right;
+    const passThrough = getComputedStyle(hint).pointerEvents === 'none';
+    move(135, 205, menu);
+    const difficulty = hint.hidden ? '' : hint.textContent;
+    await new Promise(resolve => setTimeout(resolve, 150));
+    hover.frame(match, canvas.width, canvas.height, canvas.width);
+    const hiddenInMatch = hint.hidden;
+    move(0, 0, menu);
+    fixture.style.width = '524px';
+    move(95, 43, menu);
+    const leagueAtHalfScale = hint.hidden ? '' : hint.textContent;
+    hover.dispose();
+    const removed = !fixture.querySelector('.menu-hover-hint');
+    fixture.remove();
+    return {versus, difficulty, leagueAtHalfScale, inRightBand, passThrough, hiddenInMatch, removed};
+  });
+  assert.deepEqual(menuHover, {
+    versus: 'Матч вдвоём — игра друг против друга', difficulty: 'Обычная сложность',
+    leagueAtHalfScale: 'Лига Nekketsu — игра на одного',
+    inRightBand: true, passThrough: true, hiddenInMatch: true, removed: true
+  });
+  console.log('Prepared menu hints followed their rows, stayed outside the playfield, and cleared on a match frame.');
   const sound = host.locator('#sound');
   const soundOn = host.getByRole('button', {name: 'Включить звук', exact: true});
   const soundOff = host.getByRole('button', {name: 'Выключить звук', exact: true});
