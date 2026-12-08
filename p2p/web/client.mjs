@@ -6,7 +6,7 @@ const label = {
   name: 'Твоё имя', create: 'Создать комнату', 'room-code': 'Код комнаты', join: 'Войти',
   room: 'Комната', invite: 'Скопировать приглашение', leave: 'Выйти',
   retry: '\u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u044c \u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0443', start: 'Начать матч', sound: 'Включить звук',
-  muted: 'Звук включён', fullscreen: 'На весь экран',
+  mute: 'Выключить звук', fullscreen: 'На весь экран',
   connection: 'Не удалось подключиться к серверу комнат.', direct: 'Прямое соединение не установлено.',
   entered: 'Когда все будут готовы, ведущий сможет начать матч.',
   loading: 'Загружаем игру…', badRom: 'Не удалось загрузить файл игры.',
@@ -158,6 +158,7 @@ function leave(message = '', keepSession = false) {
   edges.fill(0);
   $('retry').hidden = true;
   $('sound').textContent = label.sound;
+  $('sound').disabled = false;
   $('lobby').hidden = false;
   $('match').hidden = true;
   $('room').hidden = true;
@@ -700,8 +701,18 @@ $('start').onclick = () => {
   }
 };
 $('sound').onclick = async () => {
-  await game?.sound();
-  $('sound').textContent = label.muted;
+  const button = $('sound');
+  const currentGame = game;
+  if (!currentGame || button.disabled) return;
+  button.disabled = true;
+  try {
+    const enabled = await currentGame.toggleSound();
+    if (game === currentGame) button.textContent = enabled ? label.mute : label.sound;
+  } catch (error) {
+    console.warn('Could not switch game audio', error);
+  } finally {
+    if (game === currentGame) button.disabled = false;
+  }
 };
 $('fullscreen').onclick = () => $('match').requestFullscreen?.().catch(() => {});
 for (const element of document.querySelectorAll('[data-bit]')) {

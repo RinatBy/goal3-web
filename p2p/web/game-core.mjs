@@ -36,6 +36,7 @@ export async function loadGame(bytes, canvas) {
   const context = canvas.getContext('2d', {alpha: false});
   let image;
   let audio;
+  let output;
   let audioTime = 0;
   let audioRate;
   const core = await createCore({
@@ -60,7 +61,7 @@ export async function loadGame(bytes, canvas) {
       context.putImageData(image, 0, 0);
     },
     onAudio(samples) {
-      if (!audio || audio.state !== 'running' || samples.length === 0) return;
+      if (audio?.state !== 'running' || output.gain.value === 0 || samples.length === 0) return;
       const now = audio.currentTime;
       if (audioTime > now + 0.1) return;
       if (audioTime < now) audioTime = now + 0.025;
@@ -71,7 +72,7 @@ export async function loadGame(bytes, canvas) {
       }
       const source = audio.createBufferSource();
       source.buffer = buffer;
-      source.connect(audio.destination);
+      source.connect(output);
       source.start(audioTime);
       audioTime += buffer.duration;
     }
@@ -103,9 +104,20 @@ export async function loadGame(bytes, canvas) {
       core.HEAPU8.set(bytes, statePointer);
       return !!core._goal3_restore_state(statePointer, stateSize);
     },
-    async sound() {
-      audio ||= new AudioContext();
+    async toggleSound() {
+      if (!audio) {
+        audio = new AudioContext();
+        output = audio.createGain();
+        output.gain.value = 0;
+        output.connect(audio.destination);
+      }
+      if (output.gain.value !== 0) {
+        output.gain.value = 0;
+        return false;
+      }
       await audio.resume();
+      output.gain.value = 1;
+      return true;
     },
     dispose() {
       if (audio) void audio.close();

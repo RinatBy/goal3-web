@@ -44,6 +44,20 @@ try {
   await once(web, 'listening');
   browser = await chromium.launch();
   pages = await Promise.all([browser.newPage(), browser.newPage()]);
+  const [host, guest] = pages;
+  await host.addInitScript(() => {
+    window.testAudio = {output: null, samples: 0};
+    const createGain = AudioContext.prototype.createGain;
+    AudioContext.prototype.createGain = function () {
+      window.testAudio.output = createGain.call(this);
+      return window.testAudio.output;
+    };
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      window.testAudio.samples++;
+      return start.apply(this, args);
+    };
+  });
   const errors = [];
   const transfers = new Map();
   for (const page of pages) {
@@ -59,7 +73,6 @@ try {
     });
     await page.goto(site);
   }
-  const [host, guest] = pages;
   let guestSockets = 0;
   guest.on('websocket', () => guestSockets++);
   await guest.addInitScript(() => {
@@ -105,7 +118,28 @@ try {
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
   });
   console.log('The host started a match alone and rendered a frame.');
-  await latestFrame(host, 30);
+  const sound = host.locator('#sound');
+  const soundOn = host.getByRole('button', {name: 'Включить звук', exact: true});
+  const soundOff = host.getByRole('button', {name: 'Выключить звук', exact: true});
+  await soundOn.waitFor();
+  assert.equal(await host.evaluate(() => window.testAudio.output), null);
+  await soundOn.click();
+  await soundOff.waitFor();
+  await host.waitForFunction(() => window.testAudio.samples > 0);
+  assert.equal(await host.evaluate(() => window.testAudio.output.gain.value), 1);
+  await soundOff.click();
+  await soundOn.waitFor();
+  assert.equal(await host.evaluate(() => window.testAudio.output.gain.value), 0);
+  const mutedSamples = await host.evaluate(() => window.testAudio.samples);
+  await latestFrame(host, 50);
+  assert.equal(await host.evaluate(() => window.testAudio.samples), mutedSamples);
+  await soundOn.click();
+  await soundOff.waitFor();
+  await host.waitForFunction(samples => window.testAudio.samples > samples, mutedSamples);
+  await sound.click();
+  await soundOn.waitFor();
+  assert.equal(await host.evaluate(() => window.testAudio.output.gain.value), 0);
+  console.log('The match started silent and sound was enabled and disabled twice.');
   const soloCode = await host.locator('#roomcode').textContent();
   await host.reload({waitUntil: 'domcontentloaded'});
   await host.getByText('Матч продолжен.', {exact: true}).waitFor();
