@@ -38,7 +38,14 @@
     </div>
     <div id="match" hidden>
       <p id="match-notice" hidden></p>
-      <div class="screen"><canvas id="screen" width="256" height="240" tabindex="0"></canvas></div>
+      <div class="match-stage">
+        <div class="screen"><canvas id="screen" width="256" height="240" tabindex="0"></canvas></div>
+        <aside class="match-roster" aria-labelledby="match-roster-title">
+          <h2 id="match-roster-title" data-text="players"></h2>
+          <ul id="match-players"></ul>
+          <p id="player-notice" role="status" hidden></p>
+        </aside>
+      </div>
       <div class="touch">
         <div class="match-tools">
           <div class="toolbar">

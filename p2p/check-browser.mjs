@@ -109,6 +109,8 @@ try {
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
   assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
+  assert.equal(await host.locator('.roomline #invite').isVisible(), true);
+  assert.equal(await host.locator('.roomline #leave').isVisible(), true);
   const players = await host.locator('#players').boundingBox();
   const start = await host.locator('#start').boundingBox();
   assert.ok(start.y - (players.y + players.height) >= 16, 'Separate the player cards from Start');
@@ -120,10 +122,28 @@ try {
   console.log('The host started a match alone and rendered a frame.');
   for (const viewport of [{width: 1920, height: 1080}, {width: 390, height: 720}]) {
     await host.setViewportSize(viewport);
+    const roster = host.locator('.match-roster');
+    await roster.getByText('В игре', {exact: true}).waitFor();
+    assert.equal(await host.locator('.roomline').isVisible(), false);
+    assert.equal(await host.locator('.masthead #leave').isVisible(), true);
+    const side = await roster.boundingBox();
+    const screen = await host.locator('#match .screen').boundingBox();
+    const title = await host.locator('.masthead h1').boundingBox();
+    const leave = await host.locator('.masthead #leave').boundingBox();
+    assert.ok(Math.abs((title.y + title.height / 2) - (leave.y + leave.height / 2)) <= 1);
+    assert.ok(Math.abs((leave.x + leave.width) - (screen.x + screen.width)) <= 1);
+    if (viewport.width >= 1100) {
+      assert.ok(side.x >= 0 && side.x + side.width < screen.x);
+      assert.ok(Math.abs(side.y - screen.y) <= 1);
+    } else {
+      assert.ok(side.y >= screen.y + screen.height && Math.abs(side.x - screen.x) <= 1);
+    }
     const enter = host.getByRole('button', {name: 'На весь экран', exact: true});
     const exit = host.getByRole('button', {name: 'Выйти из полноэкранного режима', exact: true});
     await enter.click();
     await exit.waitFor();
+    assert.equal(await roster.isVisible(), false);
+    assert.equal(await host.locator('.masthead #leave').isVisible(), false);
     const layout = await host.evaluate(() => {
       const match = document.fullscreenElement;
       const area = selector => {
@@ -156,6 +176,8 @@ try {
     }
     await exit.click();
     await enter.waitFor();
+    assert.equal(await roster.isVisible(), true);
+    assert.equal(await host.locator('.masthead #leave').isVisible(), true);
     assert.equal(await host.evaluate(() => document.fullscreenElement), null);
   }
   await host.setViewportSize({width: 1280, height: 720});
@@ -286,12 +308,15 @@ try {
   await host.reload({waitUntil: 'domcontentloaded'});
   await host.getByText('Матч продолжен.', {exact: true}).waitFor();
   assert.equal(await host.locator('#roomcode').textContent(), soloCode);
-  await host.locator('#leave').click();
+  await host.locator('.masthead #leave').click();
+  assert.equal(await host.locator('.masthead #leave').count(), 0);
   await host.locator('#create').click();
   await host.locator('#roomcode').waitFor();
   await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
   assert.equal(transfers.get(host), 1, 'Reloading uses the cached ROM');
   const code = await host.locator('#roomcode').textContent();
+  assert.equal(await host.locator('.roomline #invite').isVisible(), true);
+  assert.equal(await host.locator('.roomline #leave').isVisible(), true);
   let beginRom, finishRom;
   const romRequested = new Promise(resolve => { beginRom = resolve; });
   const romMayLoad = new Promise(resolve => { finishRom = resolve; });
@@ -325,11 +350,21 @@ try {
   await reloadLobby(guest, host, 2);
   await reloadLobby(host, guest, 1);
   console.log('Both browsers returned to the same lobby and seat after reload.');
+  const observer = await browser.newPage();
+  observer.on('pageerror', error => errors.push(error.message));
+  await observer.goto(site);
+  await observer.locator('#name').fill('Наблюдатель');
+  await observer.locator('#code').fill(code);
+  await observer.locator('#join').click();
+  await host.locator('#players .seat').nth(2).getByText('Готов', {exact: true}).waitFor();
   await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
   const socketsAtStart = guestSockets;
   await guest.locator('#match').waitFor();
+  for (const page of [host, observer]) {
+    await page.locator('#match-players li').nth(1).getByText('Отошёл', {exact: true}).waitFor();
+  }
   await latestFrame(host, 140);
   assert.ok(await guest.evaluate(() => window.testMatch.hiddenPackets < 10),
     'The host sends no frame stream to a guest hidden at startup');
@@ -340,6 +375,7 @@ try {
   await guest.waitForFunction(() => window.testMatch.draws >= 5);
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
+  await observer.locator('#match-players li').nth(1).getByText('В игре', {exact: true}).waitFor();
   await guest.evaluate(() => {
     window.testMatch.hiddenPackets = 0;
     window.testVisibility(true);
@@ -373,6 +409,12 @@ try {
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await host.locator('#match-notice').isVisible(), false);
   console.log('The guest kept its seat while hidden at startup, in play, and after a stalled frame loop.');
+  await observer.locator('.masthead #leave').click();
+  await host.getByText('Наблюдатель вышел из игры', {exact: true}).waitFor();
+  for (const page of [host, guest]) {
+    await page.locator('#match-players li').nth(2).getByText('Вышел', {exact: true}).waitFor();
+  }
+  await observer.close();
   for (const page of pages) await page.waitForFunction(() => {
     const canvas = document.querySelector('#screen');
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
@@ -405,6 +447,7 @@ try {
   async function reloadMatch(player, observer, seat) {
     await Promise.all([
       observer.locator('#match-notice').waitFor({state: 'visible'}),
+      observer.locator('#match-players').getByText(/Переподключается · [0-9]+ с/).waitFor(),
       player.reload({waitUntil: 'domcontentloaded'})
     ]);
     for (const page of [player, observer]) {

@@ -139,12 +139,12 @@ export class PeerRoom {
     channel.onerror = () => this.drop(link.id, 'direct');
   }
 
-  send(id, data) {
+  send(id, data, optional = false) {
     const link = this.links.get(id);
     const channel = link?.channel;
     if (channel?.readyState !== 'open') return false;
     if (channel.bufferedAmount > MAX_BUFFER) {
-      this.drop(id, 'slow');
+      if (!optional) this.drop(id, 'slow');
       return false;
     }
     try { channel.send(data); return true; }
