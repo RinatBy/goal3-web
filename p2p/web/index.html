@@ -12,13 +12,13 @@
   <header class="masthead"><h1>Goal 3 <em>Online</em></h1></header>
   <section id="home" class="panel">
     <div class="entry-identity">
-      <label><span data-text="name"></span><input id="name" maxlength="24" autocomplete="nickname"></label>
+      <input id="name" maxlength="24" autocomplete="nickname" placeholder="Твоё имя" aria-label="Твоё имя">
       <div class="entry-controls"><button type="button" data-controls>Управление</button></div>
     </div>
     <div class="entry-actions">
       <button id="create" class="primary" data-text="create"></button>
       <form id="join-form" class="join">
-        <label><span data-text="room-code"></span><input id="code" maxlength="8" autocapitalize="characters" required></label>
+        <input id="code" maxlength="8" autocapitalize="characters" placeholder="Код комнаты" aria-label="Код комнаты" required>
         <button id="join" data-text="join"></button>
       </form>
     </div>

@@ -97,6 +97,17 @@ main:has(#match:not([hidden])) h1 { font-size: clamp(30px, 5vw, 52px); }
   gap: 18px;
   max-width: 580px;
 }
+#home input {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+#home input::placeholder {
+  color: var(--muted);
+  opacity: .78;
+  text-transform: none;
+  letter-spacing: normal;
+}
 .entry-identity {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

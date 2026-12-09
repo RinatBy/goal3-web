@@ -153,21 +153,31 @@ try {
   await guest.reload({waitUntil: 'domcontentloaded'});
   await guest.setViewportSize({width: 360, height: 740});
   for (const [page, compact] of [[host, false], [guest, true]]) {
-    const {name, settings, settingsDivider, create, form, code, join, sideBorder, topBorder, fits} = await page.evaluate(() => {
+    const {name, settings, settingsZone, settingsDivider, create, form, code, join, placeholders, sideBorder, topBorder, fits} = await page.evaluate(() => {
       const area = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
       const divider = getComputedStyle(document.getElementById('join-form'));
       return {
-        name: area('#name'), settings: area('#home [data-controls]'),
+        name: area('#name'), settings: area('#home [data-controls]'), settingsZone: area('.entry-controls'),
         settingsDivider: getComputedStyle(document.querySelector('.entry-controls')).borderInlineStartWidth,
         create: area('#create'), form: area('#join-form'),
         code: area('#code'), join: area('#join'),
+        placeholders: ['name', 'code'].map(id => {
+          const input = document.getElementById(id);
+          return [input.placeholder, input.getAttribute('aria-label'), input.value, getComputedStyle(input, '::placeholder').textTransform];
+        }),
         sideBorder: divider.borderInlineStartWidth, topBorder: divider.borderBlockStartWidth,
         fits: document.documentElement.scrollWidth <= innerWidth
       };
     });
     assert.ok(fits && name.bottom < create.top && name.bottom < form.top);
+    assert.deepEqual(placeholders.map(([placeholder, label, , transform]) => [placeholder, label, transform]), [
+      ['Твоё имя', 'Твоё имя', 'none'], ['Код комнаты', 'Код комнаты', 'none']
+    ]);
+    assert.ok(placeholders.every(([placeholder, , value]) => value !== placeholder));
     assert.equal(settingsDivider, '1px');
     assert.ok(name.width >= 100 && name.right < settings.left && Math.abs(name.bottom - settings.bottom) <= 1);
+    assert.ok(Math.abs(settingsZone.top - name.top) <= 1 && Math.abs(settingsZone.bottom - name.bottom) <= 1);
+    assert.ok(Math.abs(settings.top - name.top) <= 1);
     assert.ok(settings.bottom < create.top && Math.abs(settings.right - join.right) <= 1);
     assert.ok(code.width >= 120 && code.right < join.left && Math.abs(code.bottom - join.bottom) <= 1);
     if (compact) {
@@ -176,6 +186,8 @@ try {
     } else {
       assert.equal(sideBorder, '1px');
       assert.ok(create.right < form.left && Math.abs(create.bottom - join.bottom) <= 1);
+      assert.ok(Math.abs(form.top - create.top) <= 1 && Math.abs(form.bottom - create.bottom) <= 1);
+      assert.ok(Math.abs(code.top - create.top) <= 1 && Math.abs(code.bottom - create.bottom) <= 1);
     }
   }
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
