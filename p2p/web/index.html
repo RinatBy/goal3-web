@@ -11,7 +11,10 @@
 <main>
   <header class="masthead"><h1>Goal 3 <em>Online</em></h1></header>
   <section id="home" class="panel">
-    <label><span data-text="name"></span><input id="name" maxlength="24" autocomplete="nickname"></label>
+    <div class="entry-identity">
+      <label><span data-text="name"></span><input id="name" maxlength="24" autocomplete="nickname"></label>
+      <div class="entry-controls"><button type="button" data-controls>Управление</button></div>
+    </div>
     <div class="entry-actions">
       <button id="create" class="primary" data-text="create"></button>
       <form id="join-form" class="join">
@@ -19,7 +22,6 @@
         <button id="join" data-text="join"></button>
       </form>
     </div>
-    <button type="button" data-controls>Настроить управление</button>
   </section>
   <section id="room" hidden>
     <div class="roomline">
@@ -35,7 +37,7 @@
       <div class="lobby-actions">
         <button id="retry" data-text="retry" hidden></button>
         <button id="start" class="primary" data-text="start" hidden disabled></button>
-        <button type="button" data-controls>Настроить управление</button>
+        <button type="button" data-controls>Управление</button>
       </div>
     </div>
     <div id="match" hidden>
@@ -53,7 +55,7 @@
           <div class="toolbar">
             <button id="sound" data-text="sound"></button>
             <button id="fullscreen" data-text="fullscreen"></button>
-            <button type="button" data-controls>Настроить управление</button>
+            <button type="button" data-controls>Управление</button>
           </div>
           <ul class="keyboard-guide" aria-label="Управление с клавиатуры">
             <li><kbd data-bindings="up down left right">↑ ↓ ← →</kbd><span>Движение</span></li>
@@ -82,9 +84,8 @@
       </div>
     </div>
   </section>
-  <dialog id="controls-dialog" aria-labelledby="controls-title" aria-describedby="controls-help">
-    <h2 id="controls-title" tabindex="-1">Настройка управления</h2>
-    <p id="controls-help">Выбери поле и нажми нужную клавишу.</p>
+  <dialog id="controls-dialog" aria-labelledby="controls-title">
+    <h2 id="controls-title" tabindex="-1">Управление</h2>
     <div class="controls-fields">
       <label>Вверх<input data-key="up" readonly inputmode="none"></label>
       <label>Вниз<input data-key="down" readonly inputmode="none"></label>

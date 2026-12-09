@@ -139,7 +139,6 @@ export function setupKeyboardSettings({parent, onOpen, onClose}) {
     draft[id] = [event.code];
     updateFields();
     message.textContent = '';
-    title.focus({preventScroll: true});
   });
 
   document.getElementById('controls-reset').onclick = () => {

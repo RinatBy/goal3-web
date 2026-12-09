@@ -97,7 +97,17 @@ main:has(#match:not([hidden])) h1 { font-size: clamp(30px, 5vw, 52px); }
   gap: 18px;
   max-width: 580px;
 }
-#home > [data-controls] { justify-self: start; }
+.entry-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 20px;
+}
+.entry-controls {
+  display: grid;
+  align-content: end;
+  padding-inline-start: 20px;
+  border-inline-start: 1px solid var(--border);
+}
 
 #controls-dialog {
   width: min(460px, calc(100% - 32px));
@@ -112,10 +122,9 @@ main:has(#match:not([hidden])) h1 { font-size: clamp(30px, 5vw, 52px); }
   box-shadow: 0 12px 40px #080e09b0;
 }
 #controls-dialog::backdrop { background: #080f0ac9; }
-#controls-title { margin: 0 0 6px; font-size: 21px; }
-#controls-help, #controls-message { font-size: 14px; }
-#controls-help { margin: 0 0 16px; color: var(--muted); }
-#controls-message { min-height: 21px; margin: 12px 0; color: var(--accent); }
+#controls-title { margin: 0 0 16px; font-size: 21px; }
+#controls-title:focus { outline: none; }
+#controls-message { min-height: 21px; margin: 12px 0; color: var(--accent); font-size: 14px; }
 .controls-fields { display: grid; gap: 7px; }
 .controls-fields label {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -554,6 +563,8 @@ footer a { color: #d7e5b4; text-underline-offset: 3px; }
     background-position: center, center, 60% center;
   }
   .entry-actions { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .entry-identity { gap: 12px; }
+  .entry-controls { padding-inline-start: 12px; }
   .entry-actions > button { justify-self: start; }
   .join {
     padding: 12px 0 0;

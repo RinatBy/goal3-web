@@ -78,6 +78,9 @@ try {
   async function openControls(page, scope) {
     await page.locator(scope + ' [data-controls]').click();
     await page.locator('#controls-dialog').waitFor();
+    assert.equal(await page.locator('#controls-title').textContent(), 'Управление');
+    assert.equal(await page.locator('#controls-help').count(), 0);
+    assert.equal(await page.locator('#controls-title').evaluate(title => getComputedStyle(title).outlineStyle), 'none');
     assert.equal(await page.locator('#controls-dialog [data-key]').count(), 8);
   }
   async function assignKey(page, id, key) {
@@ -95,6 +98,7 @@ try {
   assert.deepEqual(await controlValues(host), standardKeys);
   await assignKey(host, 'up', 'w');
   assert.equal((await controlValues(host))[0], 'W');
+  assert.equal(await host.evaluate(() => document.activeElement?.dataset.key), 'up', 'Focus stays on the assigned field');
   await closeControls(host);
   await openControls(host, '#home');
   assert.deepEqual(await controlValues(host), standardKeys, 'Closing discards changes');
@@ -149,17 +153,22 @@ try {
   await guest.reload({waitUntil: 'domcontentloaded'});
   await guest.setViewportSize({width: 360, height: 740});
   for (const [page, compact] of [[host, false], [guest, true]]) {
-    const {name, create, form, code, join, sideBorder, topBorder, fits} = await page.evaluate(() => {
+    const {name, settings, settingsDivider, create, form, code, join, sideBorder, topBorder, fits} = await page.evaluate(() => {
       const area = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
       const divider = getComputedStyle(document.getElementById('join-form'));
       return {
-        name: area('#name'), create: area('#create'), form: area('#join-form'),
+        name: area('#name'), settings: area('#home [data-controls]'),
+        settingsDivider: getComputedStyle(document.querySelector('.entry-controls')).borderInlineStartWidth,
+        create: area('#create'), form: area('#join-form'),
         code: area('#code'), join: area('#join'),
         sideBorder: divider.borderInlineStartWidth, topBorder: divider.borderBlockStartWidth,
         fits: document.documentElement.scrollWidth <= innerWidth
       };
     });
     assert.ok(fits && name.bottom < create.top && name.bottom < form.top);
+    assert.equal(settingsDivider, '1px');
+    assert.ok(name.width >= 100 && name.right < settings.left && Math.abs(name.bottom - settings.bottom) <= 1);
+    assert.ok(settings.bottom < create.top && Math.abs(settings.right - join.right) <= 1);
     assert.ok(code.width >= 120 && code.right < join.left && Math.abs(code.bottom - join.bottom) <= 1);
     if (compact) {
       assert.equal(topBorder, '1px');
