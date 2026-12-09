@@ -16,7 +16,7 @@ const webroot = resolve(process.argv[2] || '_p2p');
 const mime = {html: 'text/html', mjs: 'text/javascript', css: 'text/css', wasm: 'application/wasm'};
 const files = [
   'index.html', 'client.mjs', 'peer-room.mjs', 'game-core.mjs', 'menu-hover.mjs', 'style.css',
-  'goal3-core.mjs', 'goal3-core.wasm', 'checkpoint.mjs'
+  'goal3-core.mjs', 'goal3-core.wasm', 'checkpoint.mjs', 'keyboard-settings.mjs'
 ];
 const web = createServer(async (req, res) => {
   const file = new URL(req.url, site).pathname.slice(1) || 'index.html';
@@ -73,10 +73,52 @@ try {
     });
     await page.goto(site);
   }
+  const controlValues = page => page.locator('#controls-dialog [data-key]').evaluateAll(fields => fields.map(field => field.value));
+  const standardKeys = ['↑', '↓', '←', '→', 'Z', 'X', 'Enter', 'Shift'];
+  async function openControls(page, scope) {
+    await page.locator(scope + ' [data-controls]').click();
+    await page.locator('#controls-dialog').waitFor();
+    assert.equal(await page.locator('#controls-dialog [data-key]').count(), 8);
+  }
+  async function assignKey(page, id, key) {
+    await page.locator('#controls-dialog [data-key="' + id + '"]').focus();
+    await page.keyboard.press(key);
+  }
+  async function closeControls(page, button = 'controls-close') {
+    await page.locator('#' + button).click();
+    await page.locator('#controls-dialog').waitFor({state: 'hidden'});
+  }
+  await openControls(host, '#home');
+  assert.deepEqual(await controlValues(host), standardKeys);
+  await assignKey(host, 'up', 'x');
+  await host.getByText('Эта клавиша уже назначена на «B».', {exact: true}).waitFor();
+  assert.deepEqual(await controlValues(host), standardKeys);
+  await assignKey(host, 'up', 'w');
+  assert.equal((await controlValues(host))[0], 'W');
+  await closeControls(host);
+  await openControls(host, '#home');
+  assert.deepEqual(await controlValues(host), standardKeys, 'Closing discards changes');
+  await assignKey(host, 'up', 'w');
+  await closeControls(host, 'controls-save');
+  await host.reload({waitUntil: 'domcontentloaded'});
+  await openControls(host, '#home');
+  assert.equal((await controlValues(host))[0], 'W', 'Saved keys survive reload');
+  await closeControls(host);
+  await openControls(guest, '#home');
+  assert.deepEqual(await controlValues(guest), standardKeys, 'Different browser profiles keep their own bindings');
+  await closeControls(guest);
   let guestSockets = 0;
   guest.on('websocket', () => guestSockets++);
   await guest.addInitScript(() => {
-    window.testMatch = {hidden: false, blockAnimation: false, draws: 0, hiddenPackets: 0};
+    window.testMatch = {hidden: false, blockAnimation: false, draws: 0, hiddenPackets: 0, input: 0, nonzeroInputs: 0};
+    const send = RTCDataChannel.prototype.send;
+    RTCDataChannel.prototype.send = function (data) {
+      if (ArrayBuffer.isView(data) && data.byteLength === 1) {
+        window.testMatch.input = new Uint8Array(data.buffer, data.byteOffset, 1)[0];
+        if (window.testMatch.input) window.testMatch.nonzeroInputs++;
+      }
+      return send.call(this, data);
+    };
     Object.defineProperty(document, 'hidden', {get: () => window.testMatch.hidden});
     window.testVisibility = hidden => {
       window.testMatch.hidden = hidden;
@@ -132,6 +174,9 @@ try {
   assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
   assert.equal(await host.locator('.roomline #invite').isVisible(), true);
   assert.equal(await host.locator('.roomline #leave').isVisible(), true);
+  await openControls(host, '#lobby');
+  assert.equal((await controlValues(host))[0], 'W');
+  await closeControls(host);
   const players = await host.locator('#players').boundingBox();
   const start = await host.locator('#start').boundingBox();
   assert.ok(start.y - (players.y + players.height) >= 16, 'Separate the player cards from Start');
@@ -163,6 +208,17 @@ try {
     const exit = host.getByRole('button', {name: 'Выйти из полноэкранного режима', exact: true});
     await enter.click();
     await exit.waitFor();
+    await openControls(host, '#match .toolbar');
+    const modal = await host.evaluate(() => {
+      const dialog = document.getElementById('controls-dialog');
+      const box = dialog.getBoundingClientRect();
+      return {withinFullscreen: document.fullscreenElement?.contains(dialog),
+        fits: box.x >= 0 && box.y >= 0 && box.right <= innerWidth && box.bottom <= innerHeight};
+    });
+    assert.deepEqual(modal, {withinFullscreen: true, fits: true});
+    await host.locator('#controls-reset').click();
+    assert.deepEqual(await controlValues(host), standardKeys);
+    await closeControls(host, 'controls-save');
     assert.equal(await roster.isVisible(), false);
     assert.equal(await host.locator('.masthead #leave').isVisible(), false);
     const layout = await host.evaluate(() => {
@@ -358,6 +414,9 @@ try {
   await guest.evaluate(() => window.testVisibility(false));
   await guest.locator('#roomcode').waitFor();
   assert.equal(await guest.locator('#roomcode').textContent(), code);
+  await openControls(guest, '#lobby');
+  await assignKey(guest, 'up', 'w');
+  await closeControls(guest, 'controls-save');
   async function reloadLobby(player, observer, seat) {
     await Promise.all([
       observer.locator('.seat.reconnecting').getByText(/Связь потеряна · [0-9]+ с/).waitFor(),
@@ -397,6 +456,35 @@ try {
   assert.equal(guestSockets, socketsAtStart);
   assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
   await observer.locator('#match-players li').nth(1).getByText('В игре', {exact: true}).waitFor();
+  const guestGuide = guest.locator('[data-bindings="up down left right"]');
+  assert.equal(await guestGuide.textContent(), 'W ↓ ← →');
+  assert.equal(await host.locator('[data-bindings="up down left right"]').textContent(), '↑ ↓ ← →');
+  await guest.locator('#screen').focus();
+  await guest.keyboard.down('w');
+  await guest.waitForFunction(() => window.testMatch.input === 1);
+  await openControls(guest, '#match .toolbar');
+  await guest.waitForFunction(() => window.testMatch.input === 0);
+  await guest.keyboard.up('w');
+  const modalState = await guest.evaluate(() => ({draws: window.testMatch.draws, inputs: window.testMatch.nonzeroInputs}));
+  await assignKey(guest, 'up', 'i');
+  await guest.waitForFunction(count => window.testMatch.draws >= count + 5, modalState.draws);
+  assert.equal(await guest.evaluate(() => window.testMatch.nonzeroInputs), modalState.inputs);
+  assert.equal(await host.locator('#match-notice').isVisible(), false);
+  await closeControls(guest, 'controls-save');
+  assert.equal(await guestGuide.textContent(), 'I ↓ ← →');
+  await guest.keyboard.press('w');
+  assert.equal(await guest.evaluate(() => window.testMatch.nonzeroInputs), modalState.inputs);
+  await guest.keyboard.down('i');
+  await guest.waitForFunction(() => window.testMatch.input === 1);
+  await guest.keyboard.up('i');
+  await guest.waitForFunction(() => window.testMatch.input === 0);
+  await openControls(guest, '#match .toolbar');
+  await guest.locator('#controls-reset').click();
+  await closeControls(guest, 'controls-save');
+  assert.equal(await guestGuide.textContent(), '↑ ↓ ← →');
+  assert.equal(await guest.locator('#roomcode').textContent(), code);
+  assert.equal(guestSockets, socketsAtStart);
+  console.log('Keyboard remapping worked on the home page, in the lobby, in fullscreen and during a live match.');
   await guest.evaluate(() => {
     window.testMatch.hiddenPackets = 0;
     window.testVisibility(true);

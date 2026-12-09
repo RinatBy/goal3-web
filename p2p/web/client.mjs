@@ -1,6 +1,7 @@
 import {fetchRom, loadGame} from './game-core.mjs';
 import {PeerRoom} from './peer-room.mjs';
 import {discardLatest, readLatest, saveLatest} from './checkpoint.mjs';
+import {setupKeyboardSettings} from './keyboard-settings.mjs';
 
 const label = {
   name: 'Твоё имя', create: 'Создать комнату', 'room-code': 'Код комнаты', join: 'Войти',
@@ -41,10 +42,7 @@ const exitButton = $('leave');
 const lobbyActions = exitButton.parentElement;
 const matchHeader = document.querySelector('.masthead');
 const signalUrl = document.querySelector('meta[name="goal3-signal"]').content;
-const keys = {
-  ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8, KeyZ: 16, KeyX: 32,
-  Enter: 64, NumpadEnter: 64, ShiftLeft: 128, ShiftRight: 128
-};
+const pressedKeys = new Set();
 let room, game, running = false, keyboard = 0, touch = 0, pad = 0;
 let preparation;
 let resumeSession, retryUntil = 0, retryTimer;
@@ -69,6 +67,14 @@ for (const element of document.querySelectorAll('[data-text]')) element.textCont
 $('code').value = new URLSearchParams(location.search).get('room') || '';
 const status = key => { $('status').textContent = label[key] || key; };
 const control = type => JSON.stringify({type});
+const keySettings = setupKeyboardSettings({
+  parent: () => running ? $('match') : document.querySelector('main'),
+  onOpen: releaseLocalInput,
+  onClose() {
+    releaseLocalInput();
+    if (running) $('screen').focus({preventScroll: true});
+  }
+});
 
 function storeSession(value) {
   resumeSession = value;
@@ -189,6 +195,7 @@ function refreshMatchPlayers() {
 }
 
 function leave(message = '', keepSession = false) {
+  keySettings.close();
   clearTimeout(retryTimer);
   if (!keepSession) {
     retryUntil = 0;
@@ -217,7 +224,7 @@ function leave(message = '', keepSession = false) {
   room = null;
   game?.dispose();
   game = null;
-  keyboard = touch = pad = 0;
+  clearLocalInput();
   nextFrame = nextAt = lastPacket = 0;
   lastSent = -1;
   received = [];
@@ -372,7 +379,7 @@ function pauseMatch() {
   if (paused) return;
   paused = true;
   received = [];
-  keyboard = touch = pad = 0;
+  clearLocalInput();
   lastSent = -1;
   remote.clear();
   edges.fill(0);
@@ -481,7 +488,7 @@ async function synchronizeGuest(id, guest) {
 }
 
 function clearGuestInput() {
-  keyboard = touch = pad = 0;
+  clearLocalInput();
   lastSent = -1;
 }
 
@@ -626,6 +633,17 @@ function peerData(id, payload) {
   }
 }
 
+function clearLocalInput() {
+  pressedKeys.clear();
+  keyboard = touch = pad = 0;
+  edges[0] = 0;
+}
+
+function releaseLocalInput() {
+  clearLocalInput();
+  sendInput(true);
+}
+
 function inputMask() { return keyboard | touch | pad; }
 function setInput(source, value) {
   const before = inputMask();
@@ -645,7 +663,7 @@ function sendInput(force = false) {
 function pollPad() {
   const controller = document.hasFocus() && [...(navigator.getGamepads?.() || [])].find(Boolean);
   let mask = 0;
-  if (running && controller) {
+  if (running && controller && !keySettings.open) {
     const dpad = [[12, 1, 1, -1], [13, 2, 1, 1], [14, 4, 0, -1], [15, 8, 0, 1]];
     for (const [button, flag, axis, sign] of dpad) {
       if (controller.buttons[button]?.pressed || controller.axes[axis] * sign > 0.5) mask |= flag;
@@ -812,7 +830,7 @@ document.addEventListener('fullscreenchange', () => {
 for (const element of document.querySelectorAll('[data-bit]')) {
   const bit = Number(element.dataset.bit);
   element.onpointerdown = event => {
-    if (!running || paused || guestSync) return;
+    if (!running || paused || guestSync || keySettings.open) return;
     event.preventDefault();
     element.setPointerCapture(event.pointerId);
     setInput('touch', touch | bit);
@@ -821,19 +839,23 @@ for (const element of document.querySelectorAll('[data-bit]')) {
     element.addEventListener(name, () => setInput('touch', touch & ~bit));
   }
 }
+function updateKeyboard() {
+  let value = 0;
+  for (const code of pressedKeys) value |= keySettings.mask(code);
+  setInput('keyboard', value);
+}
+
 window.addEventListener('keydown', event => {
-  if (!running || !keys[event.code]) return;
+  if (!running || keySettings.open || !keySettings.mask(event.code)) return;
   event.preventDefault();
-  if (paused || guestSync) return;
-  setInput('keyboard', keyboard | keys[event.code]);
+  if (paused || guestSync || event.repeat) return;
+  pressedKeys.add(event.code);
+  updateKeyboard();
 });
 window.addEventListener('keyup', event => {
-  if (keys[event.code]) setInput('keyboard', keyboard & ~keys[event.code]);
+  if (pressedKeys.delete(event.code)) updateKeyboard();
 });
-window.addEventListener('blur', () => {
-  keyboard = touch = pad = 0;
-  sendInput(true);
-});
+window.addEventListener('blur', releaseLocalInput);
 document.addEventListener('visibilitychange', () => {
   updateGuestVisibility();
   refreshMatchPlayers();

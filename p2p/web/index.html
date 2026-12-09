@@ -19,6 +19,7 @@
         <button id="join" data-text="join"></button>
       </form>
     </div>
+    <button type="button" data-controls>Настроить управление</button>
   </section>
   <section id="room" hidden>
     <div class="roomline">
@@ -34,6 +35,7 @@
       <div class="lobby-actions">
         <button id="retry" data-text="retry" hidden></button>
         <button id="start" class="primary" data-text="start" hidden disabled></button>
+        <button type="button" data-controls>Настроить управление</button>
       </div>
     </div>
     <div id="match" hidden>
@@ -51,13 +53,14 @@
           <div class="toolbar">
             <button id="sound" data-text="sound"></button>
             <button id="fullscreen" data-text="fullscreen"></button>
+            <button type="button" data-controls>Настроить управление</button>
           </div>
           <ul class="keyboard-guide" aria-label="Управление с клавиатуры">
-            <li><kbd aria-label="Стрелки">↑ ↓ ← →</kbd><span>Движение</span></li>
-            <li><kbd>Z</kbd><span>A</span></li>
-            <li><kbd>X</kbd><span>B</span></li>
-            <li><kbd>Enter</kbd><span>START</span></li>
-            <li><kbd>Shift</kbd><span>SELECT</span></li>
+            <li><kbd data-bindings="up down left right">↑ ↓ ← →</kbd><span>Движение</span></li>
+            <li><kbd data-bindings="a">Z</kbd><span>A</span></li>
+            <li><kbd data-bindings="b">X</kbd><span>B</span></li>
+            <li><kbd data-bindings="start">Enter</kbd><span>START</span></li>
+            <li><kbd data-bindings="select">Shift</kbd><span>SELECT</span></li>
           </ul>
         </div>
         <div class="dpad">
@@ -79,6 +82,26 @@
       </div>
     </div>
   </section>
+  <dialog id="controls-dialog" aria-labelledby="controls-title" aria-describedby="controls-help">
+    <h2 id="controls-title" tabindex="-1">Настройка управления</h2>
+    <p id="controls-help">Выбери поле и нажми нужную клавишу.</p>
+    <div class="controls-fields">
+      <label>Вверх<input data-key="up" readonly inputmode="none"></label>
+      <label>Вниз<input data-key="down" readonly inputmode="none"></label>
+      <label>Влево<input data-key="left" readonly inputmode="none"></label>
+      <label>Вправо<input data-key="right" readonly inputmode="none"></label>
+      <label>A<input data-key="a" readonly inputmode="none"></label>
+      <label>B<input data-key="b" readonly inputmode="none"></label>
+      <label>Start<input data-key="start" readonly inputmode="none"></label>
+      <label>Select<input data-key="select" readonly inputmode="none"></label>
+    </div>
+    <p id="controls-message" role="status" aria-live="polite"></p>
+    <div class="controls-actions">
+      <button type="button" id="controls-reset">По умолчанию</button>
+      <button type="button" id="controls-close">Закрыть</button>
+      <button type="button" id="controls-save" class="primary">Сохранить</button>
+    </div>
+  </dialog>
   <p id="status" role="status"></p>
   <footer>
     FCEUmm Mod &middot; <a href="Copying">GPLv2</a> &middot;
