@@ -47,6 +47,13 @@ try {
   const [host, guest] = pages;
   await host.addInitScript(() => {
     window.testAudio = {output: null, samples: 0};
+    const send = RTCDataChannel.prototype.send;
+    RTCDataChannel.prototype.send = function (data) {
+      if (data instanceof ArrayBuffer && data.byteLength === 20) {
+        window.testAudio.masks = [...new Uint8Array(data, 4, 12)];
+      }
+      return send.call(this, data);
+    };
     const createGain = AudioContext.prototype.createGain;
     AudioContext.prototype.createGain = function () {
       window.testAudio.output = createGain.call(this);
@@ -493,13 +500,78 @@ try {
   await observer.locator('#join').click();
   await host.locator('#players [data-slot="3"][data-state="ready"]').waitFor();
   await checkLobbySlots(host, [1, 2, 3]);
+  // Drag an occupied seat to any vacant or occupied seat; host privileges stay with the participant.
+  const card = (page, slot) => page.locator('#players [data-slot="' + slot + '"]');
+  const nameAt = (page, slot) => card(page, slot).locator('b').textContent();
+  const firstName = await nameAt(host, 1), secondName = await nameAt(host, 2), thirdName = await nameAt(host, 3);
+  const withoutSlot = name => name.slice(name.indexOf('. ') + 2);
+  async function dragSlots(from, to) {
+    await host.locator('#players [data-slot="' + from + '"][draggable="true"]').waitFor();
+    const source = await card(host, from).boundingBox();
+    const target = await card(host, to).boundingBox();
+    await host.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await host.mouse.down();
+    try {
+      const x = target.x + target.width / 2, y = target.y + target.height / 2;
+      await host.mouse.move(x, y, {steps: 14});
+      await host.mouse.move(x + 1, y + 1);
+    } finally { await host.mouse.up(); }
+  }
+  assert.equal(await card(host, 1).getAttribute('draggable'), 'true');
+  assert.notEqual(await card(guest, 2).getAttribute('draggable'), 'true');
+  assert.notEqual(await card(host, 12).getAttribute('draggable'), 'true', 'Empty seat is a target, not a source');
+  await dragSlots(2, 12);
+  await guest.waitForFunction(() => document.querySelector('#seat').textContent.endsWith(' 12'));
+  for (const page of [host, guest, observer]) {
+    await page.waitForFunction(name => document.querySelector('#players [data-slot="12"] b').textContent === name,
+      '12. ' + withoutSlot(secondName));
+    assert.equal(await card(page, 2).getAttribute('data-state'), 'empty');
+    await checkLobbySlots(page, [1, 3, 12], page === guest);
+  }
+  await reloadLobby(guest, host, 12);
+  await host.locator('#players [data-slot="12"][data-state="ready"]').waitFor();
+  await dragSlots(1, 5);
+  await host.waitForFunction(() => document.querySelector('#seat').textContent.endsWith(' 5'));
+  assert.equal(await card(host, 1).getAttribute('data-state'), 'empty');
+  assert.equal(await host.locator('#start').isVisible(), true);
+  await reloadLobby(host, guest, 5);
+  await host.locator('#players [data-slot="12"][data-state="ready"]').waitFor();
+  await dragSlots(5, 1);
+  await host.waitForFunction(() => document.querySelector('#seat').textContent.endsWith(' 1'));
+  await dragSlots(12, 2);
+  await guest.waitForFunction(() => document.querySelector('#seat').textContent.endsWith(' 2'));
+  await host.locator('#players [data-slot="2"][data-state="ready"]').waitFor();
+  console.log('Empty-seat moves preserved host privileges and restored the goalkeeper seat after reconnect.');
+  await dragSlots(1, 2);
+  await host.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 2');
+  await guest.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 1');
+  for (const page of [host, guest, observer]) {
+    await page.waitForFunction(name => document.querySelector('#players [data-slot="1"] b').textContent === name,
+      '1. ' + withoutSlot(secondName));
+    assert.equal(await nameAt(page, 2), '2. ' + withoutSlot(firstName));
+  }
+  assert.equal(await host.locator('#start').isVisible(), true);
+  assert.equal(await guest.locator('#start').isVisible(), false);
+  await dragSlots(1, 3);
+  await guest.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 3');
+  await observer.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 1');
+  await host.waitForFunction(name => document.querySelector('#players [data-slot="1"] b').textContent === name,
+    '1. ' + withoutSlot(thirdName));
+  await dragSlots(3, 1);
+  await guest.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 1');
+  await observer.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 3');
+  await reloadLobby(host, guest, 2);
+  await reloadLobby(guest, host, 1);
+  await host.locator('#players [data-slot="1"][data-state="ready"]').waitFor();
+  await host.locator('#players [data-slot="3"][data-state="ready"]').waitFor();
+  console.log('Cross-team and same-team drag swaps reached all browsers, preserved host rights and survived reconnect.');
   await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');
   const socketsAtStart = guestSockets;
   await guest.locator('#match').waitFor();
   for (const page of [host, observer]) {
-    await page.locator('#match-players li').nth(1).getByText('Отошёл', {exact: true}).waitFor();
+    await page.locator('#match-players li').nth(0).getByText('Отошёл', {exact: true}).waitFor();
   }
   await latestFrame(host, 140);
   assert.ok(await guest.evaluate(() => window.testMatch.hiddenPackets < 10),
@@ -510,14 +582,20 @@ try {
   await guest.getByText('Матч продолжен.', {exact: true}).waitFor();
   await guest.waitForFunction(() => window.testMatch.draws >= 5);
   assert.equal(guestSockets, socketsAtStart);
-  assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 2');
-  await observer.locator('#match-players li').nth(1).getByText('В игре', {exact: true}).waitFor();
+  assert.equal(await guest.locator('#seat').textContent(), 'Твоё место 1');
+  await observer.locator('#match-players li').nth(0).getByText('В игре', {exact: true}).waitFor();
   const guestGuide = guest.locator('[data-bindings="up down left right"]');
   assert.equal(await guestGuide.textContent(), 'W ↓ ← →');
   assert.equal(await host.locator('[data-bindings="up down left right"]').textContent(), '↑ ↓ ← →');
+  await host.locator('#screen').focus();
+  await host.keyboard.down('ArrowUp');
+  await host.waitForFunction(() => window.testAudio.masks?.[1] === 1 && window.testAudio.masks[0] === 0);
+  await host.keyboard.up('ArrowUp');
+  await host.waitForFunction(() => window.testAudio.masks?.[1] === 0);
   await guest.locator('#screen').focus();
   await guest.keyboard.down('w');
   await guest.waitForFunction(() => window.testMatch.input === 1);
+  await host.waitForFunction(() => window.testAudio.masks?.[0] === 1 && window.testAudio.masks[1] === 0);
   await openControls(guest, '#match .toolbar');
   await guest.waitForFunction(() => window.testMatch.input === 0);
   await guest.keyboard.up('w');
@@ -626,9 +704,9 @@ try {
   }
 
   await latestFrame(host, 30);
-  await reloadMatch(guest, host, 2);
+  await reloadMatch(guest, host, 1);
   await latestFrame(host, 80);
-  await reloadMatch(host, guest, 1);
+  await reloadMatch(host, guest, 2);
   await latestFrame(host, 130);
   console.log('Both players recovered their running match from a checkpoint after reload.');
   // Both active canvases keep receiving frames after signaling goes away.

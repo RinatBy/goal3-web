@@ -290,6 +290,9 @@ button.primary:hover:not(:disabled) { background: #f3fbac; }
 .seat.occupied { background: #293a25; color: #eff5da; }
 .seat:is([data-state="joining"], [data-state="needsRom"]) { background: #141d17; color: var(--muted); }
 .seat.mine { border-color: var(--accent); }
+.seat[draggable="true"] { cursor: grab; user-select: none; }
+.seat.dragging { opacity: .5; cursor: grabbing; }
+.seat.drop-target { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; background: #3d4f29; }
 .seat.reconnecting {
   border-color: #e5857e;
   background: #472824;

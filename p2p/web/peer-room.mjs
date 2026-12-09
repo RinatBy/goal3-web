@@ -34,6 +34,8 @@ export class PeerRoom {
         this.resumeToken = message.resumeToken;
       } else if (message.type === 'room') {
         this.update(message);
+      } else if (message.type === 'swap-result') {
+        this.events.swap?.(message);
       } else if (message.type === 'signal') {
         const link = this.links.get(message.from) || this.incoming(message.from);
         if (link) {
@@ -64,6 +66,8 @@ export class PeerRoom {
     }
     this.room = message;
     this.host = message.host;
+    const own = message.players.find(player => player.id === this.id);
+    if (own) this.slot = own.slot;
     const players = new Set(message.players.filter(player => player.reconnectAt === undefined)
       .map(player => player.id));
     for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);

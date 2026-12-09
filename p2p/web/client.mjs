@@ -23,6 +23,7 @@ const label = {
   reconnecting: 'Переподключаемся к комнате…',
   'resume-expired': 'Время на возвращение истекло. Войди в комнату заново.',
   'players-changed': 'Состав комнаты изменился. Дождись готовности игроков.',
+  'swap-unavailable': 'Не удалось поменять игроков местами. Попробуй снова.',
   checkpoint: 'Не удалось восстановить матч из сохранения.',
   paused: 'Матч на паузе · восстановление связи',
   resumed: 'Матч продолжен.', catchingUp: 'Синхронизируем матч…'
@@ -47,6 +48,7 @@ let room, game, running = false, keyboard = 0, touch = 0, pad = 0;
 let preparation;
 let resumeSession, retryUntil = 0, retryTimer;
 let startRequested = false;
+let swapPending = false, dragSource = null, dragTarget = null;
 let recoverable = false, paused = false;
 let checkpointAt = 0, pendingWrite;
 let outgoingState, incomingState;
@@ -116,7 +118,7 @@ function updateRoom() {
   $('roomcode').textContent = code;
   $('seat').textContent = label.seat + ' ' + room.slot;
   $('start').hidden = !room.isHost;
-  $('start').disabled = running || startRequested || !game ||
+  $('start').disabled = running || startRequested || swapPending || !game ||
     players.some(player => player.reconnectAt !== undefined ||
       (player.id !== room.id && !ready.has(player.id)));
   renderLobbyPlayers(players);
@@ -124,6 +126,7 @@ function updateRoom() {
 }
 
 function renderLobbyPlayers(players) {
+  clearLobbyDrag();
   const bySlot = new Map(players.map(player => [player.slot, player]));
   for (const team of [1, 2]) {
     const seats = [];
@@ -146,6 +149,8 @@ function renderLobbyPlayers(players) {
       let key = 'empty';
       if (player) {
         item.classList.add('occupied');
+        item.dataset.player = player.id;
+        item.draggable = canSwapSeats() && player.reconnectAt === undefined;
         if (player.id === room.id) item.classList.add('mine');
         if (player.reconnectAt !== undefined) {
           key = 'reconnecting';
@@ -168,6 +173,68 @@ function renderLobbyPlayers(players) {
     $('team-' + team).replaceChildren(...seats);
   }
 }
+
+function canSwapSeats() {
+  return !!room?.isHost && room.canSignal && room.room?.swapAllowed === true &&
+    !room.room.locked && !running && !startRequested && !swapPending;
+}
+
+function setDragTarget(card) {
+  if (dragTarget === card) return;
+  dragTarget?.classList.remove('drop-target');
+  dragTarget = card;
+  dragTarget?.classList.add('drop-target');
+}
+
+function clearLobbyDrag() {
+  dragSource?.card.classList.remove('dragging');
+  dragSource = null;
+  setDragTarget(null);
+}
+
+function setupLobbyDrag() {
+  const roster = $('players');
+  const cardAt = event => event.target.closest('.seat[data-slot]');
+  const targetAt = event => {
+    const card = cardAt(event);
+    return dragSource && canSwapSeats() && card && Number(card.dataset.slot) !== dragSource.slot &&
+      (card.dataset.state === 'empty' || card.draggable) ? card : null;
+  };
+  roster.addEventListener('dragstart', event => {
+    const card = cardAt(event);
+    if (!canSwapSeats() || !card?.draggable) { event.preventDefault(); return; }
+    clearLobbyDrag();
+    dragSource = {card, id: card.dataset.player, slot: Number(card.dataset.slot)};
+    card.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', 'goal3-seat');
+  });
+  roster.addEventListener('dragover', event => {
+    const card = targetAt(event);
+    setDragTarget(card);
+    if (card) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+    }
+  });
+  roster.addEventListener('dragleave', event => {
+    if (dragTarget && !dragTarget.contains(event.relatedTarget)) setDragTarget(null);
+  });
+  roster.addEventListener('drop', event => {
+    const card = targetAt(event);
+    if (dragSource) event.preventDefault();
+    if (!card) { clearLobbyDrag(); return; }
+    const request = {type: 'swap', from: dragSource.id, to: card.dataset.player || null,
+      fromSlot: dragSource.slot, toSlot: Number(card.dataset.slot)};
+    clearLobbyDrag();
+    swapPending = true;
+    room.signal(request);
+    updateRoom();
+  });
+  roster.addEventListener('dragend', clearLobbyDrag);
+}
+
+setupLobbyDrag();
 
 function presentPlayers() {
   const presence = {};
@@ -248,6 +315,8 @@ function leave(message = '', keepSession = false) {
   $('match-notice').hidden = true;
   running = false;
   startRequested = false;
+  swapPending = false;
+  clearLobbyDrag();
   preparation?.abort();
   preparation = null;
   room?.close();
@@ -307,6 +376,12 @@ function enter(type) {
       if (firstUpdate) void prepareGame();
       else synchronize();
     },
+    swap(result) {
+      if (!swapPending) return;
+      swapPending = false;
+      updateRoom();
+      status(result.ok ? (game ? 'entered' : 'loading') : 'swap-unavailable');
+    },
     peer(id, open, error) {
       if (open) {
         connected.add(id);
@@ -351,8 +426,8 @@ function enter(type) {
       }
     }
   });
-  const request = restoring ? {type, ...resumeSession} :
-    {type, reconnect: true, matchRecovery: true, name: $('name').value,
+  const request = restoring ? {type, ...resumeSession, slotSwap: true} :
+    {type, reconnect: true, matchRecovery: true, slotSwap: true, name: $('name').value,
       code: $('code').value.trim().toUpperCase()};
   room.connect(request, Math.min(10000, remaining));
 }
@@ -666,7 +741,7 @@ function peerData(id, payload) {
 function clearLocalInput() {
   pressedKeys.clear();
   keyboard = touch = pad = 0;
-  edges[0] = 0;
+  if (room?.slot) edges[room.slot - 1] = 0;
 }
 
 function releaseLocalInput() {
@@ -680,7 +755,7 @@ function setInput(source, value) {
   if (source === 'keyboard') keyboard = value;
   else if (source === 'touch') touch = value;
   else pad = value;
-  if (running && room?.isHost) edges[0] |= inputMask() & ~before;
+  if (running && room?.isHost) edges[room.slot - 1] |= inputMask() & ~before;
   sendInput();
 }
 
@@ -707,7 +782,7 @@ function pollPad() {
 
 function hostFrame(now) {
   masks.fill(0);
-  masks[0] = inputMask();
+  masks[room.slot - 1] = inputMask();
   for (const player of room.room.players) {
     const state = remote.get(player.id);
     if (state && now - state.at < INPUT_TTL) masks[player.slot - 1] = state.mask;
