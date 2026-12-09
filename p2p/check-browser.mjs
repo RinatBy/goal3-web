@@ -91,6 +91,36 @@ try {
     await page.locator('#' + button).click();
     await page.locator('#controls-dialog').waitFor({state: 'hidden'});
   }
+  async function checkLobbySlots(page, occupiedSlots, compact = false) {
+    const layout = await page.evaluate(() => {
+      const teams = [...document.querySelectorAll('.lobby-team')];
+      const cards = [...document.querySelectorAll('#players .seat')];
+      return {
+        slots: teams.map(team => [...team.querySelectorAll('.seat')].map(card => Number(card.dataset.slot))),
+        occupied: cards.filter(card => card.classList.contains('occupied')).map(card => Number(card.dataset.slot)).sort((a, b) => a - b),
+        roles: cards.filter(card => card.querySelector('.seat-role')).map(card => [Number(card.dataset.slot), card.querySelector('.seat-role').textContent]),
+        names: cards.map(card => [Number(card.dataset.slot), card.querySelector('b').textContent]),
+        short: cards.every(card => getComputedStyle(card.querySelector('.seat-state')).clipPath === 'inset(50%)'),
+        boxes: teams.map(team => team.getBoundingClientRect().toJSON()),
+        grids: teams.map(team => [...team.querySelectorAll('.seat')].map(card => card.getBoundingClientRect().toJSON())),
+        divider: getComputedStyle(document.querySelector('.lobby-actions')).borderTopWidth,
+        fits: document.documentElement.scrollWidth <= innerWidth
+      };
+    });
+    assert.deepEqual(layout.slots, [[1, 3, 5, 7, 9, 11], [2, 4, 6, 8, 10, 12]]);
+    assert.deepEqual(layout.occupied, occupiedSlots);
+    assert.deepEqual(layout.roles, [[11, 'Вратарь'], [12, 'Вратарь']]);
+    assert.ok(layout.names.filter(([slot]) => !occupiedSlots.includes(slot)).every(([slot, name]) => name === slot + '.'));
+    assert.ok(layout.names.filter(([slot]) => occupiedSlots.includes(slot)).every(([slot, name]) => name.startsWith(slot + '. ') && name.length > String(slot).length + 2));
+    assert.ok(layout.short && layout.fits);
+    assert.equal(layout.divider, '1px');
+    for (const [a, b, c, d, e, f] of layout.grids) {
+      assert.ok(a.top === b.top && b.top === c.top && d.top === e.top && e.top === f.top && d.top > a.bottom);
+      assert.ok(a.right < b.left && b.right < c.left);
+    }
+    if (compact) assert.ok(layout.boxes[0].bottom < layout.boxes[1].top);
+    else assert.ok(layout.boxes[0].right < layout.boxes[1].left && layout.boxes[0].top === layout.boxes[1].top);
+  }
   await openControls(host, '#home');
   assert.deepEqual(await controlValues(host), standardKeys);
   await assignKey(host, 'up', 'x');
@@ -191,7 +221,8 @@ try {
     }
   }
   await host.getByRole('button', {name: '\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043a\u043e\u043c\u043d\u0430\u0442\u0443'}).click();
-  await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
+  await host.locator('#players [data-slot="1"][data-state="ready"]').waitFor();
+  await checkLobbySlots(host, [1]);
   assert.equal(transfers.get(host), 1, 'The first lobby loads its ROM over HTTPS/HTTP');
   assert.equal(await host.locator('.roomline #invite').isVisible(), true);
   assert.equal(await host.locator('.roomline #leave').isVisible(), true);
@@ -410,7 +441,7 @@ try {
   assert.equal(await host.locator('.masthead #leave').count(), 0);
   await host.locator('#create').click();
   await host.locator('#roomcode').waitFor();
-  await host.getByText('\u0413\u043e\u0442\u043e\u0432', {exact: true}).waitFor();
+  await host.locator('#players [data-slot="1"][data-state="ready"]').waitFor();
   assert.equal(transfers.get(host), 1, 'Reloading uses the cached ROM');
   const code = await host.locator('#roomcode').textContent();
   assert.equal(await host.locator('.roomline #invite').isVisible(), true);
@@ -431,22 +462,25 @@ try {
   })]);
   await guest.evaluate(() => window.testVisibility(true));
   finishRom();
-  await host.locator('#players .seat').nth(1).getByText('Готов', {exact: true}).waitFor();
+  await host.locator('#players [data-slot="2"][data-state="ready"]').waitFor();
+  await checkLobbySlots(host, [1, 2]);
   await guest.evaluate(() => window.testVisibility(false));
   await guest.locator('#roomcode').waitFor();
   assert.equal(await guest.locator('#roomcode').textContent(), code);
+  await checkLobbySlots(guest, [1, 2], true);
   await openControls(guest, '#lobby');
   await assignKey(guest, 'up', 'w');
   await closeControls(guest, 'controls-save');
   async function reloadLobby(player, observer, seat) {
     await Promise.all([
-      observer.locator('.seat.reconnecting').getByText(/Связь потеряна · [0-9]+ с/).waitFor(),
+      observer.locator('#players .seat.reconnecting[data-slot="' + seat + '"][title*="Связь потеряна"]').waitFor(),
       player.reload({waitUntil: 'domcontentloaded'})
     ]);
     await player.locator('#roomcode').waitFor();
     assert.equal(await player.locator('#roomcode').textContent(), code);
     assert.equal(await player.locator('#seat').textContent(), 'Твоё место ' + seat);
     await observer.locator('.seat.reconnecting').waitFor({state: 'hidden'});
+    assert.equal(await player.locator('#players .seat.mine').getAttribute('data-slot'), String(seat));
   }
   await reloadLobby(guest, host, 2);
   await reloadLobby(host, guest, 1);
@@ -457,7 +491,8 @@ try {
   await observer.locator('#name').fill('Наблюдатель');
   await observer.locator('#code').fill(code);
   await observer.locator('#join').click();
-  await host.locator('#players .seat').nth(2).getByText('Готов', {exact: true}).waitFor();
+  await host.locator('#players [data-slot="3"][data-state="ready"]').waitFor();
+  await checkLobbySlots(host, [1, 2, 3]);
   await guest.evaluate(() => window.testVisibility(true));
   await host.locator('#start').click({timeout: 20000});
   assert.equal(transfers.get(guest), 1, 'The guest loads the ROM automatically');

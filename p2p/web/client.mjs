@@ -92,6 +92,8 @@ function updateReconnectTimers() {
     const seconds = Math.max(0, Math.ceil((Number(timer.dataset.reconnectAt) - now) / 1000));
     const message = (timer.closest('#match-players') ? 'Переподключается' : 'Связь потеряна') + ' · ' + seconds + ' с';
     if (timer.textContent !== message) timer.textContent = message;
+    const seat = timer.closest('.seat');
+    if (seat) seat.title = seat.querySelector('b').textContent + ' — ' + message;
   }
 
   const notice = $('match-notice');
@@ -117,26 +119,54 @@ function updateRoom() {
   $('start').disabled = running || startRequested || !game ||
     players.some(player => player.reconnectAt !== undefined ||
       (player.id !== room.id && !ready.has(player.id)));
-  $('players').replaceChildren(...players.map(player => {
-    const item = document.createElement('div');
-    item.className = 'seat' + (player.id === room.id ? ' mine' : '');
-    const name = document.createElement('b');
-    name.textContent = player.slot + '. ' + (player.name || label.player);
-    const state = document.createElement('span');
-    if (player.reconnectAt !== undefined) {
-      item.classList.add('reconnecting');
-      state.dataset.reconnectAt = player.reconnectAt;
-    } else if (player.id === room.id) {
-      state.textContent = label[game ? 'ready' : 'needsRom'];
-    } else if (room.isHost) {
-      state.textContent = label[ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining')];
-    } else {
-      state.textContent = label[player.id === room.host && !connected.has(player.id) ? 'joining' : 'online'];
-    }
-    item.append(name, state);
-    return item;
-  }));
+  renderLobbyPlayers(players);
   updateReconnectTimers();
+}
+
+function renderLobbyPlayers(players) {
+  const bySlot = new Map(players.map(player => [player.slot, player]));
+  for (const team of [1, 2]) {
+    const seats = [];
+    for (let slot = team; slot <= PORTS; slot += 2) {
+      const player = bySlot.get(slot);
+      const item = document.createElement('div');
+      item.className = 'seat';
+      item.dataset.slot = slot;
+      const name = document.createElement('b');
+      name.textContent = player ? slot + '. ' + (player.name || label.player) : slot + '.';
+      item.append(name);
+      if (slot > PORTS - 2) {
+        const role = document.createElement('span');
+        role.className = 'seat-role';
+        role.textContent = 'Вратарь';
+        item.append(role);
+      }
+      const state = document.createElement('span');
+      state.className = 'seat-state';
+      let key = 'empty';
+      if (player) {
+        item.classList.add('occupied');
+        if (player.id === room.id) item.classList.add('mine');
+        if (player.reconnectAt !== undefined) {
+          key = 'reconnecting';
+          item.classList.add('reconnecting');
+          state.dataset.reconnectAt = player.reconnectAt;
+        } else if (player.id === room.id) {
+          key = game ? 'ready' : 'needsRom';
+        } else if (room.isHost) {
+          key = ready.has(player.id) ? 'ready' : (connected.has(player.id) ? 'needsRom' : 'joining');
+        } else {
+          key = player.id === room.host && !connected.has(player.id) ? 'joining' : 'online';
+        }
+      }
+      item.dataset.state = key;
+      state.textContent = key === 'empty' ? 'Свободно' : label[key];
+      item.title = name.textContent + ' — ' + state.textContent;
+      item.append(state);
+      seats.push(item);
+    }
+    $('team-' + team).replaceChildren(...seats);
+  }
 }
 
 function presentPlayers() {

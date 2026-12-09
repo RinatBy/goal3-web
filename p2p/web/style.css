@@ -251,11 +251,34 @@ button.primary:hover:not(:disabled) { background: #f3fbac; }
 
 .players {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.lobby-team { min-width: 0; }
+.lobby-team + .lobby-team {
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 20px;
+}
+.lobby-team h2 {
+  margin: 0 0 10px;
+  font-size: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.team-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .seat {
+  position: relative;
+  min-width: 0;
+  min-height: 58px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   padding: 10px 12px;
   border: 1px solid #53634d;
   border-radius: 8px;
@@ -263,23 +286,31 @@ button.primary:hover:not(:disabled) { background: #f3fbac; }
   color: var(--muted);
   font-size: 14px;
 }
+.seat[data-state="empty"] { border-color: #394b38; color: #91a38a; }
 .seat.occupied { background: #293a25; color: #eff5da; }
+.seat:is([data-state="joining"], [data-state="needsRom"]) { background: #141d17; color: var(--muted); }
 .seat.mine { border-color: var(--accent); }
 .seat.reconnecting {
   border-color: #e5857e;
   background: #472824;
   color: #ffded8;
 }
-.seat.reconnecting span {
-  color: #ffb8ad;
-  font-variant-numeric: tabular-nums;
-  white-space: normal;
-}
 .seat b,
-.seat span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-role { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-role { font-size: 12px; font-weight: 400; }
+.seat-state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 
 .lobby-actions:has(button:not([hidden])) {
-  margin-top: 20px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 .lobby-actions .primary { padding-inline: 20px; }
 .lobby-actions [data-controls] { margin-inline-start: auto; }
@@ -569,6 +600,16 @@ footer a { color: #d7e5b4; text-underline-offset: 3px; }
   }
 }
 
+@media (max-width: 760px) {
+  .players { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .lobby-team + .lobby-team {
+    border-inline-start: 0;
+    padding-inline-start: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+  }
+}
+
 @media (max-width: 520px) {
   body::before {
     background-position: center, center, 60% center;
@@ -585,7 +626,8 @@ footer a { color: #d7e5b4; text-underline-offset: 3px; }
   .roomline { padding: 10px 12px; }
   .roomline strong { font-size: 16px; }
   .room-actions button { padding-inline: 9px; font-size: 14px; }
-  .players { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  .team-slots { gap: 6px; }
+  .seat { padding: 8px; }
   .keyboard-guide { gap: 6px; }
   .keyboard-guide li { padding-right: 7px; font-size: 16px; }
   kbd { font-size: 16px; }

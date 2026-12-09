@@ -33,7 +33,16 @@
       </div>
     </div>
     <div id="lobby" class="panel">
-      <div id="players" class="players"></div>
+      <div id="players" class="players">
+        <section class="lobby-team" aria-labelledby="team-1-title">
+          <h2 id="team-1-title">Команда 1</h2>
+          <div id="team-1" class="team-slots"></div>
+        </section>
+        <section class="lobby-team" aria-labelledby="team-2-title">
+          <h2 id="team-2-title">Команда 2</h2>
+          <div id="team-2" class="team-slots"></div>
+        </section>
+      </div>
       <div class="lobby-actions">
         <button id="retry" data-text="retry" hidden></button>
         <button id="start" class="primary" data-text="start" hidden disabled></button>
