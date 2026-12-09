@@ -7,6 +7,28 @@ import {createServer} from 'node:http';
 import {chromium} from 'playwright';
 import signal from './signal.cjs';
 import {makeProbeRom} from './core/probe-rom.mjs';
+import {PeerRoom} from './web/peer-room.mjs';
+
+// A delayed close from an old data channel must not remove its replacement.
+{
+  const events = [];
+  const room = new PeerRoom('', {peer: (...args) => events.push(args)});
+  const link = () => ({id: 'guest', pc: {close() {}}, pending: []});
+  const channel = readyState => ({label: 'goal3', readyState, close() {}});
+  const previous = link(), previousChannel = channel('connecting');
+  room.links.set('guest', previous);
+  room.attach(previous, previousChannel);
+  room.drop('guest');
+  const current = link(), currentChannel = channel('open');
+  room.links.set('guest', current);
+  room.attach(current, currentChannel);
+  previousChannel.onclose();
+  assert.equal(room.links.get('guest'), current);
+  assert.equal(events.filter(event => event[1] === true).length, 1);
+  currentChannel.onopen();
+  assert.equal(events.filter(event => event[1] === true).length, 1);
+  room.drop('guest');
+}
 
 const rom = makeProbeRom();
 const digest = createHash('sha256').update(rom).digest('hex');
@@ -494,6 +516,10 @@ try {
   console.log('Both browsers returned to the same lobby and seat after reload.');
   const observer = await browser.newPage();
   observer.on('pageerror', error => errors.push(error.message));
+  observer.on('console', message => {
+    if (message.type() === 'error' || message.type() === 'warning') diagnostics.push('Third player: ' + message.text());
+  });
+  observer.on('requestfailed', request => diagnostics.push('Third player: ' + request.failure()?.errorText));
   await observer.goto(site);
   await observer.locator('#name').fill('Наблюдатель');
   await observer.locator('#code').fill(code);
@@ -561,6 +587,7 @@ try {
   await guest.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 1');
   await observer.waitForFunction(() => document.querySelector('#seat').textContent === 'Твоё место 3');
   await reloadLobby(host, guest, 2);
+  await host.locator('#players [data-slot="3"][data-state="ready"]').waitFor();
   await reloadLobby(guest, host, 1);
   await host.locator('#players [data-slot="1"][data-state="ready"]').waitFor();
   await host.locator('#players [data-slot="3"][data-state="ready"]').waitFor();
@@ -718,7 +745,11 @@ try {
   console.log('Two Chromium pages joined by code, synchronized, and kept playing after signaling stopped.');
 } catch (error) {
   console.error('Browser diagnostics:', diagnostics);
-  console.error('Room statuses:', await Promise.all(pages.map(page => page.locator('#status').textContent({timeout: 2000}).catch(() => ''))));
+  console.error('Room statuses:', await Promise.all(browser?.contexts().flatMap(context => context.pages()).map(page => page.evaluate(() => ({
+    status: document.getElementById('status')?.textContent,
+    seat: document.getElementById('seat')?.textContent,
+    players: [...document.querySelectorAll('#players .occupied')].map(card => ({slot: card.dataset.slot, state: card.dataset.state}))
+  })).catch(() => null)) || []));
   throw error;
 } finally {
   await browser?.close();

@@ -41,7 +41,7 @@ export class PeerRoom {
         if (link) {
           link.negotiation = link.negotiation
             .then(() => this.accept(link, message.signal))
-            .catch(() => this.drop(link.id, 'direct'));
+            .catch(() => this.drop(link.id, 'direct', link));
         }
       } else if (message.type === 'error') {
         clearTimeout(this.socketTimer);
@@ -90,15 +90,15 @@ export class PeerRoom {
     const pc = new RTCPeerConnection(ICE);
     const link = {id, pc, pending: [], negotiation: Promise.resolve()};
     this.links.set(id, link);
-    link.timer = setTimeout(() => this.drop(id, 'direct'), DIRECT_TIMEOUT);
+    link.timer = setTimeout(() => this.drop(id, 'direct', link), DIRECT_TIMEOUT);
     pc.onicecandidate = event => {
-      if (event.candidate) {
+      if (event.candidate && this.links.get(id) === link) {
         this.signal({type: 'signal', to: id,
           signal: {...event.candidate.toJSON(), type: 'candidate'}});
       }
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') this.drop(id, 'direct');
+      if (pc.connectionState === 'failed') this.drop(id, 'direct', link);
     };
     return link;
   }
@@ -106,15 +106,17 @@ export class PeerRoom {
   offer(id) {
     const link = this.makeLink(id);
     this.attach(link, link.pc.createDataChannel('goal3'));
-    link.negotiation = this.describe(link).catch(() => this.drop(id, 'direct'));
+    link.negotiation = this.describe(link).catch(() => this.drop(id, 'direct', link));
   }
 
   async describe(link) {
     await link.pc.setLocalDescription();
+    if (this.links.get(link.id) !== link) return;
     this.signal({type: 'signal', to: link.id, signal: link.pc.localDescription.toJSON()});
   }
 
   async accept(link, signal) {
+    if (this.links.get(link.id) !== link) return;
     const {pc} = link;
     if (signal.type === 'candidate') {
       const {type, ...candidate} = signal;
@@ -128,19 +130,21 @@ export class PeerRoom {
   }
 
   attach(link, channel) {
-    if (channel.label !== 'goal3' || link.channel) { channel.close(); return; }
+    if (this.links.get(link.id) !== link || channel.label !== 'goal3' || link.channel) { channel.close(); return; }
     link.channel = channel;
     channel.binaryType = 'arraybuffer';
     channel.onopen = () => {
-      if (this.links.get(link.id) !== link) return;
+      if (this.links.get(link.id) !== link || link.open) return;
+      link.open = true;
       clearTimeout(link.timer);
       this.events.peer(link.id, true);
     };
     channel.onmessage = event => {
       if (this.links.get(link.id) === link) this.events.data(link.id, event.data);
     };
-    channel.onclose = () => this.drop(link.id);
-    channel.onerror = () => this.drop(link.id, 'direct');
+    channel.onclose = () => this.drop(link.id, undefined, link);
+    channel.onerror = () => this.drop(link.id, 'direct', link);
+    if (channel.readyState === 'open') channel.onopen();
   }
 
   send(id, data, optional = false) {
@@ -170,9 +174,9 @@ export class PeerRoom {
     return true;
   }
 
-  drop(id, error) {
+  drop(id, error, expected) {
     const link = this.links.get(id);
-    if (!link) return;
+    if (!link || (expected && link !== expected)) return;
     this.links.delete(id);
     clearTimeout(link.timer);
     link.channel?.close();
