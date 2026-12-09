@@ -471,6 +471,7 @@ try {
   assert.equal(await guest.evaluate(() => window.testMatch.nonzeroInputs), modalState.inputs);
   assert.equal(await host.locator('#match-notice').isVisible(), false);
   await closeControls(guest, 'controls-save');
+  assert.equal(await guest.evaluate(() => document.activeElement?.id), 'screen');
   assert.equal(await guestGuide.textContent(), 'I ↓ ← →');
   await guest.keyboard.press('w');
   assert.equal(await guest.evaluate(() => window.testMatch.nonzeroInputs), modalState.inputs);

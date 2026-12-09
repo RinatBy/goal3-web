@@ -84,6 +84,14 @@ export function setupKeyboardSettings({parent, onOpen, onClose}) {
   let lookup = createLookup(bindings);
   let draft;
 
+  function closeDialog() {
+    if (!dialog.open) return;
+    dialog.close();
+    // Restore input synchronously. The native close event is queued and could
+    // otherwise release a newly pressed gameplay key after the dialog closes.
+    onClose();
+  }
+
   function updateFields() {
     for (const field of fields) field.value = bindingLabel(draft[field.dataset.key]);
   }
@@ -139,7 +147,7 @@ export function setupKeyboardSettings({parent, onOpen, onClose}) {
     message.textContent = '';
     updateFields();
   };
-  document.getElementById('controls-close').onclick = () => dialog.close();
+  document.getElementById('controls-close').onclick = closeDialog;
   document.getElementById('controls-save').onclick = () => {
     bindings = draft;
     lookup = createLookup(bindings);
@@ -150,16 +158,17 @@ export function setupKeyboardSettings({parent, onOpen, onClose}) {
       message.textContent = 'Клавиши применены в этой вкладке, но браузер не сохранил их.';
       return;
     }
-    dialog.close();
+    closeDialog();
   };
-  dialog.addEventListener('close', () => {
-    if (!dialog.open) onClose();
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeDialog();
   });
 
   updateHints();
   return {
     get open() { return dialog.open; },
     mask: code => lookup.get(code) || 0,
-    close() { if (dialog.open) dialog.close(); }
+    close: closeDialog
   };
 }
