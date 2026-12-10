@@ -139,11 +139,12 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       const stale = await connect({type:'join',code:host.code,hostTransfer:false});
       assert.match((await message(stale,'error')).reason, /Ctrl\+F5/);
       // The new host can negotiate; obsolete topology signals must not leak into its links.
-      two.send({type:'signal',to:host.id,hostEpoch:0,signal:{type:'offer',sdp:'STALE'}});
-      two.send({type:'signal',to:host.id,hostEpoch:1,signal:{type:'offer',sdp:'CURRENT'}});
+      two.send({type:'signal',to:host.id,hostEpoch:0,attempt:1,signal:{type:'offer',sdp:'STALE'}});
+      two.send({type:'signal',to:host.id,hostEpoch:1,attempt:2,signal:{type:'offer',sdp:'CURRENT'}});
       const signal = await message(owner,'signal');
       assert.equal(signal.signal.sdp,'CURRENT');
       assert.equal(signal.from,g2.id);
+      assert.equal(signal.attempt,2);
       owner.send({type:'lock',players:[host.id,g2.id,g3.id,g4.id]});
       await swap(two,g4.id,4,12,null,true,'New 1P can move an ordinary player to the keeper seat');
       await roster(owner,[[1,g2.id],[2,g3.id],[3,host.id],[12,g4.id]]);

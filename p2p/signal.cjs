@@ -239,6 +239,8 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
   function forward(peer, data) {
     const room = peer.room;
     if (room.hostTransferred && data.hostEpoch !== room.hostEpoch) return;
+    const attempt = Number.isSafeInteger(data.attempt) && data.attempt > 0 ? data.attempt : undefined;
+    if (room.hostTransferred && attempt === undefined) return;
     const target = room.peers.get(data.to);
     if (!target || target.reconnectUntil || target === peer ||
         (target !== room.host && peer !== room.host)) return;
@@ -247,11 +249,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     if (signal.type === 'offer' || signal.type === 'answer') {
       const expected = peer === room.host ? 'offer' : 'answer';
       if (signal.type !== expected || typeof signal.sdp !== 'string' || signal.sdp.length > 12000) return;
-      send(target, {type: 'signal', from: peer.id, hostEpoch: room.hostEpoch, signal: {type: expected, sdp: signal.sdp}});
+      send(target, {type: 'signal', from: peer.id, hostEpoch: room.hostEpoch, attempt, signal: {type: expected, sdp: signal.sdp}});
     } else if (signal.type === 'candidate' && typeof signal.candidate === 'string' &&
                signal.candidate.length <= 2048) {
       const {candidate, sdpMid, sdpMLineIndex, usernameFragment} = signal;
-      send(target, {type: 'signal', from: peer.id, hostEpoch: room.hostEpoch,
+      send(target, {type: 'signal', from: peer.id, hostEpoch: room.hostEpoch, attempt,
         signal: {type: 'candidate', candidate, sdpMid, sdpMLineIndex, usernameFragment}});
     }
   }

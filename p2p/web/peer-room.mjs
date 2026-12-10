@@ -7,6 +7,10 @@ export class PeerRoom {
     this.url = url;
     this.events = events;
     this.links = new Map();
+    this.retryTimers = new Map();
+    this.retryCounts = new Map();
+    this.attemptCounter = 0;
+    this.incomingAttempt = 0;
   }
 
   connect(request, timeout = 10000) {
@@ -39,11 +43,11 @@ export class PeerRoom {
         this.events.swap?.(message);
       } else if (message.type === 'signal') {
         if (Number.isInteger(message.hostEpoch) && message.hostEpoch !== this.hostEpoch) return;
-        const link = this.links.get(message.from) || this.incoming(message.from);
+        const link = this.signalLink(message);
         if (link) {
           link.negotiation = link.negotiation
             .then(() => this.accept(link, message.signal))
-            .catch(() => this.drop(link.id, 'direct', link));
+            .catch(error => this.negotiationFailed(link, error));
         }
       } else if (message.type === 'error') {
         clearTimeout(this.socketTimer);
@@ -73,7 +77,13 @@ export class PeerRoom {
     this.hostEpoch = message.hostEpoch;
     const own = message.players.find(player => player.id === this.id);
     if (own) this.slot = own.slot;
-    if (hostChanged) for (const id of this.links.keys()) this.drop(id);
+    if (hostChanged) {
+      this.incomingAttempt = 0;
+      this.clearRetries();
+      this.resetting = true;
+      for (const id of this.links.keys()) this.drop(id);
+      this.resetting = false;
+    }
     const players = new Set(message.players.filter(player => player.reconnectAt === undefined)
       .map(player => player.id));
     for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);
@@ -85,21 +95,35 @@ export class PeerRoom {
     if (!this.closed) this.events.room(message);
   }
 
-  incoming(id) {
+  signalLink(message) {
+    const {from, attempt} = message;
+    let link = this.links.get(from);
+    if (!Number.isSafeInteger(attempt) || attempt <= 0) return link || this.incoming(from);
+    if (this.isHost) return link?.attempt === attempt ? link : null;
+    if (from !== this.host || attempt < this.incomingAttempt) return null;
+    if (attempt > this.incomingAttempt) {
+      this.incomingAttempt = attempt;
+      if (link) this.drop(from, undefined, link);
+      link = this.incoming(from, attempt);
+    }
+    return link?.attempt === attempt ? link : null;
+  }
+
+  incoming(id, attempt) {
     if (this.isHost || id !== this.host) return null;
-    const link = this.makeLink(id);
+    const link = this.makeLink(id, attempt);
     link.pc.ondatachannel = event => this.attach(link, event.channel);
     return link;
   }
 
-  makeLink(id) {
+  makeLink(id, attempt) {
     const pc = new RTCPeerConnection(ICE);
-    const link = {id, pc, pending: [], negotiation: Promise.resolve()};
+    const link = {id, attempt, pc, pending: [], negotiation: Promise.resolve()};
     this.links.set(id, link);
     link.timer = setTimeout(() => this.drop(id, 'direct', link), DIRECT_TIMEOUT);
     pc.onicecandidate = event => {
       if (event.candidate && this.links.get(id) === link) {
-        this.signal({type: 'signal', to: id,
+        this.signal({type: 'signal', to: id, attempt,
           signal: {...event.candidate.toJSON(), type: 'candidate'}});
       }
     };
@@ -110,15 +134,21 @@ export class PeerRoom {
   }
 
   offer(id) {
-    const link = this.makeLink(id);
+    const link = this.makeLink(id, ++this.attemptCounter);
     this.attach(link, link.pc.createDataChannel('goal3'));
-    link.negotiation = this.describe(link).catch(() => this.drop(id, 'direct', link));
+    link.negotiation = this.describe(link).catch(error => this.negotiationFailed(link, error));
+  }
+
+  negotiationFailed(link, error) {
+    if (this.links.get(link.id) !== link) return;
+    console.warn('Direct negotiation failed:', error?.name, error?.message);
+    this.drop(link.id, 'direct', link);
   }
 
   async describe(link) {
     await link.pc.setLocalDescription();
     if (this.links.get(link.id) !== link) return;
-    this.signal({type: 'signal', to: link.id, signal: link.pc.localDescription.toJSON()});
+    this.signal({type: 'signal', to: link.id, attempt: link.attempt, signal: link.pc.localDescription.toJSON()});
   }
 
   async accept(link, signal) {
@@ -143,6 +173,9 @@ export class PeerRoom {
       if (this.links.get(link.id) !== link || link.open) return;
       link.open = true;
       clearTimeout(link.timer);
+      this.retryCounts.delete(link.id);
+      clearTimeout(this.retryTimers.get(link.id));
+      this.retryTimers.delete(link.id);
       this.events.peer(link.id, true);
     };
     channel.onmessage = event => {
@@ -185,13 +218,37 @@ export class PeerRoom {
     if (!link || (expected && link !== expected)) return;
     this.links.delete(id);
     clearTimeout(link.timer);
+    if (error === 'direct' && link.pc.connectionState) {
+      console.warn('Direct channel closed:', link.pc.connectionState, link.pc.iceConnectionState, link.pc.signalingState);
+    }
     link.channel?.close();
     link.pc.close();
     if (!this.closed) this.events.peer(id, false, error);
+    this.retryLink(id);
+  }
+
+  clearRetries() {
+    for (const timer of this.retryTimers.values()) clearTimeout(timer);
+    this.retryTimers.clear();
+    this.retryCounts.clear();
+  }
+
+  retryLink(id) {
+    const eligible = () => !this.closed && !this.resetting && this.isHost && this.canSignal &&
+      !this.room?.locked && this.room?.players.some(player => player.id === id && player.reconnectAt === undefined);
+    if (!eligible() || this.retryTimers.has(id) || (this.retryCounts.get(id) || 0) >= 2) return;
+    this.retryCounts.set(id, (this.retryCounts.get(id) || 0) + 1);
+    const epoch = this.hostEpoch;
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(id);
+      if (eligible() && this.hostEpoch === epoch && !this.links.has(id)) this.offer(id);
+    }, 750);
+    this.retryTimers.set(id, timer);
   }
 
   close() {
     this.closed = true;
+    this.clearRetries();
     clearTimeout(this.socketTimer);
     for (const id of this.links.keys()) this.drop(id);
     this.socket?.close();

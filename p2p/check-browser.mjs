@@ -59,6 +59,24 @@ const web = createServer(async (req, res) => {
 let browser;
 let pages = [];
 const diagnostics = [];
+const signalTrace = [];
+function traceSignals(page, name) {
+  page.on('websocket', ws => {
+    for (const [event, direction] of [['framesent','out'],['framereceived','in']]) {
+      ws.on(event, ({payload}) => {
+        if (typeof payload !== 'string') return;
+        try {
+          const m = JSON.parse(payload);
+          if (m.hostEpoch > 0 && (m.type === 'room' || m.type === 'signal')) {
+            signalTrace.push([name,direction,m.type,m.hostEpoch,m.attempt,m.signal?.type,
+              m.from?.slice(0,6),m.to?.slice(0,6),m.host?.slice(0,6)]);
+            if (signalTrace.length > 120) signalTrace.shift();
+          }
+        } catch {}
+      });
+    }
+  });
+}
 try {
   server.http.listen(0, '127.0.0.1');
   await once(server.http, 'listening');
@@ -67,6 +85,8 @@ try {
   browser = await chromium.launch();
   pages = await Promise.all([browser.newPage(), browser.newPage()]);
   const [host, guest] = pages;
+  traceSignals(host,'creator');
+  traceSignals(guest,'guest');
   await host.addInitScript(() => {
     window.testAudio = {output: null, samples: 0};
     const send = RTCDataChannel.prototype.send;
@@ -515,6 +535,7 @@ try {
   await reloadLobby(host, guest, 1);
   console.log('Both browsers returned to the same lobby and seat after reload.');
   const observer = await browser.newPage();
+  traceSignals(observer,'third');
   observer.on('pageerror', error => errors.push(error.message));
   observer.on('console', message => {
     if (message.type() === 'error' || message.type() === 'warning') diagnostics.push('Third player: ' + message.text());
@@ -755,6 +776,7 @@ try {
   console.log('Two Chromium pages joined by code, synchronized, and kept playing after signaling stopped.');
 } catch (error) {
   console.error('Browser diagnostics:', diagnostics);
+  console.error('Signaling trace:', JSON.stringify(signalTrace));
   console.error('Room statuses:', await Promise.all(browser?.contexts().flatMap(context => context.pages()).map(page => page.evaluate(() => ({
     status: document.getElementById('status')?.textContent,
     seat: document.getElementById('seat')?.textContent,
