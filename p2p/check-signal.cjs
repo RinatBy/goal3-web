@@ -17,7 +17,7 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       ws, inbox,
       open: once(ws, 'open'),
       send(data) {
-        const flags = data.type === 'create' || data.type === 'join' ? {reconnect: true, matchRecovery: true} : {};
+        const flags = data.type === 'create' || data.type === 'join' ? {reconnect: true, matchRecovery: true, slotSwap: true} : data.type === 'resume' ? {slotSwap: true} : {};
         ws.send(JSON.stringify({...flags, ...data}));
       }
     };
@@ -85,8 +85,8 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
     assert.equal((await message(guests[0], 'closed')).reason, 'host-left');
     if (reconnectMs) {
       await verifyReconnect();
-      await verifySwap();
     }
+    await verifySwap();
 
     async function verifySwap() {
       async function connect(data) {
@@ -95,97 +95,89 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
         client.send({slotSwap: true, ...data});
         return client;
       }
-      const owner = await connect({type: 'create', name: 'Owner'});
+      async function swap(client, from, fromSlot, toSlot, to, ok, note) {
+        client.send({type:'swap', from, to, fromSlot, toSlot});
+        assert.equal((await message(client, 'swap-result')).ok, ok, note);
+      }
+      async function roster(client, expected) {
+        const state = await message(client, 'room', value =>
+          JSON.stringify(value.players.map(p => [p.slot,p.id])) === JSON.stringify(expected));
+        return state;
+      }
+      const owner = await connect({type:'create', name:'Owner'});
       const host = await message(owner, 'joined');
-      const two = await connect({type: 'join', code: host.code, name: 'Two'});
+      const two = await connect({type:'join', code:host.code, name:'Two'});
       const g2 = await message(two, 'joined');
-      const three = await connect({type: 'join', code: host.code, name: 'Three'});
+      const three = await connect({type:'join', code:host.code, name:'Three'});
       const g3 = await message(three, 'joined');
-      await message(owner, 'room', value => value.players.length === 3);
-      const pair = {type: 'swap', from: g2.id, to: g3.id, fromSlot: 2, toSlot: 3};
-      two.send(pair);
-      assert.equal((await message(two, 'swap-result')).ok, false, 'Non-host cannot swap');
-      const old = await connect({type: 'join', code: host.code, slotSwap: false});
+      const four = await connect({type:'join', code:host.code, name:'Four'});
+      const g4 = await message(four, 'joined');
+      await roster(owner, [[1,host.id],[2,g2.id],[3,g3.id],[4,g4.id]]);
+      await swap(two, g3.id, 3, 2, g2.id, false, 'Non-host cannot swap');
+      const old = await connect({type:'join', code:host.code, slotSwap:false});
       await message(old, 'joined');
-      await message(owner, 'room', value => value.players.length === 4 && value.swapAllowed === false);
-      owner.send(pair);
-      assert.equal((await message(owner, 'swap-result')).ok, false, 'Mixed versions cannot swap');
-      old.send({type: 'leave'});
-      await message(owner, 'room', value => value.players.length === 3 && value.swapAllowed === true);
-
-      owner.send(pair);
-      assert.equal((await message(owner, 'swap-result')).ok, true);
-      for (const client of [owner, two, three]) {
-        const swapped = await message(client, 'room', value => value.players[1]?.id === g3.id);
-        assert.deepEqual(swapped.players.map(({id, slot, name}) => [id, slot, name]),
-          [[host.id, 1, 'Owner'], [g3.id, 2, 'Three'], [g2.id, 3, 'Two']]);
-        assert.equal(swapped.host, host.id);
+      await message(owner, 'room', v => v.players.length === 5 && !v.swapAllowed);
+      await swap(owner,g3.id,3,2,g2.id,false,'Mixed versions cannot swap');
+      old.send({type:'leave'});
+      await message(owner,'room',v => v.players.length === 4 && v.swapAllowed);
+      await swap(owner,host.id,1,11,null,false,'1P cannot be dragged to vacant seat');
+      await swap(owner,g2.id,2,12,null,false,'2P cannot be dragged to vacant seat');
+      await swap(owner,host.id,1,3,g3.id,false,'1P cannot be a drag source');
+      await swap(owner,g2.id,2,1,host.id,false,'2P cannot be a drag source');
+      await swap(owner,g3.id,3,2,g2.id,true,'3P can replace 2P');
+      for (const c of [owner,two,three,four]) await roster(c,[[1,host.id],[2,g3.id],[3,g2.id],[4,g4.id]]);
+      await swap(owner,g2.id,3,1,host.id,true,'3P can replace 1P');
+      for (const c of [owner,two,three,four]) {
+        const state = await roster(c,[[1,g2.id],[2,g3.id],[3,host.id],[4,g4.id]]);
+        assert.equal(state.host,host.id,'Lobby host rights follow identity');
       }
-      owner.send(pair);
-      assert.equal((await message(owner, 'swap-result')).ok, false, 'Stale source slots cannot undo a swap');
-      const sameTeam = {type:'swap', from: host.id, to:g2.id, fromSlot:1, toSlot:3};
-      owner.send(sameTeam);
-      assert.equal((await message(owner, 'swap-result')).ok, true);
-      for (const client of [owner, two, three]) {
-        const swapped = await message(client, 'room', value => value.players[2]?.id === host.id);
-        assert.deepEqual(swapped.players.map(({id, slot, name}) => [id, slot, name]),
-          [[g2.id, 1, 'Two'], [g3.id, 2, 'Three'], [host.id, 3, 'Owner']]);
-        assert.equal(swapped.host, host.id, 'Host authority follows the identity, not slot 1');
-      }
-      const legacy = await connect({type: 'join', code: host.code, slotSwap: false});
-      assert.equal((await message(legacy, 'error')).reason, 'Обнови страницу игры (Ctrl+F5) и войди снова.');
-      owner.send({type:'swap', from: host.id, to:'missing', fromSlot:3, toSlot:4});
-      assert.equal((await message(owner, 'swap-result')).ok, false, 'Unknown participant is not an empty slot');
-      const moveKeeper = {type:'swap', from:g3.id, to:null, fromSlot:2, toSlot:12};
-      three.send(moveKeeper);
-      assert.equal((await message(three, 'swap-result')).ok, false, 'Guest cannot move to an empty seat');
-      owner.send(moveKeeper);
-      assert.equal((await message(owner, 'swap-result')).ok, true, 'Move to an empty goalkeeper seat');
-      for (const client of [owner, two, three]) {
-        const moved = await message(client, 'room', value => value.players.some(p => p.id === g3.id && p.slot === 12));
-        assert.deepEqual(moved.players.map(({id, slot, name}) => [id, slot, name]),
-          [[g2.id, 1, 'Two'], [host.id, 3, 'Owner'], [g3.id, 12, 'Three']]);
-        assert.equal(moved.host, host.id);
-      }
-      owner.send({type:'swap', from:host.id, to:null, fromSlot:3, toSlot:12});
-      assert.equal((await message(owner, 'swap-result')).ok, false, 'Stale empty target cannot overwrite occupant');
-      for (const toSlot of [0, 13, 3, 4.5]) {
-        owner.send({type:'swap', from:host.id, to:null, fromSlot:3, toSlot});
-        assert.equal((await message(owner, 'swap-result')).ok, false, 'Invalid or unchanged destination');
-      }
-      owner.send({type:'swap', from:host.id, to:null, fromSlot:3, toSlot:7});
-      assert.equal((await message(owner, 'swap-result')).ok, true, 'Host can move to an empty slot');
-      const movedHost = await message(owner, 'room', value => value.players.some(p => p.id === host.id && p.slot === 7));
-      assert.equal(movedHost.host, host.id);
-      const replacement = await connect({type:'join', code:host.code, name:'New'});
-      assert.equal((await message(replacement, 'joined')).slot, 2, 'Joining fills lowest vacant slot');
-      replacement.send({type:'leave'});
-      await message(owner, 'room', value => value.players.length === 3);
+      await swap(owner,g4.id,4,12,null,false,'Former 1P no longer has reorder authority');
+      await swap(two,g2.id,3,1,host.id,false,'Stale swap cannot be replayed');
+      const legacy = await connect({type:'join',code:host.code,slotSwap:false});
+      assert.match((await message(legacy,'error')).reason, /Ctrl\+F5/);
+      await swap(two,g4.id,4,12,null,true,'New 1P can move an ordinary player to the keeper seat');
+      await roster(owner,[[1,g2.id],[2,g3.id],[3,host.id],[12,g4.id]]);
+      await swap(two,host.id,3,7,null,true,'New 1P can move the technical host');
+      await roster(owner,[[1,g2.id],[2,g3.id],[7,host.id],[12,g4.id]]);
+      await swap(two,host.id,7,12,null,false,'Occupied seat cannot be overwritten');
+      for (const toSlot of [0,13,7,4.5]) await swap(two,host.id,7,toSlot,null,false,'Invalid destination');
       three.ws.close();
-      await message(owner, 'room', value => value.players.some(p => p.id === g3.id && p.reconnectMs > 0));
-      owner.send({type:'swap', from:host.id, to:g3.id, fromSlot:7, toSlot:12});
-      assert.equal((await message(owner, 'swap-result')).ok, false, 'Reserved seat cannot be swapped');
-      owner.send({type:'swap', from:host.id, to:null, fromSlot:7, toSlot:12});
-      assert.equal((await message(owner, 'swap-result')).ok, false, 'Reserved slot is not empty');
-      const oldResume = await connect({type:'resume', code:host.code, token:g3.resumeToken, slotSwap:false});
-      assert.equal((await message(oldResume, 'error')).reason, 'Обнови страницу игры (Ctrl+F5) и войди снова.');
-      const threeBack = await connect({type:'resume', code:host.code, token:g3.resumeToken});
-      const resumedThree = await message(threeBack, 'joined');
-      assert.equal(resumedThree.slot, 12);
-      owner.ws.close();
-      await message(two, 'room', value => value.players.some(p => p.id === host.id && p.reconnectMs > 0));
-      const ownerBack = await connect({type:'resume', code:host.code, token:host.resumeToken});
-      const resumedOwner = await message(ownerBack, 'joined');
-      assert.deepEqual([resumedOwner.slot, resumedOwner.host], [7, resumedOwner.id]);
-      ownerBack.send({type:'lock', players:[g2.id,resumedThree.id,resumedOwner.id]});
-      await message(ownerBack, 'room', value => value.locked);
-      ownerBack.send({type:'swap', from:resumedOwner.id,to:g2.id,fromSlot:7,toSlot:1});
-      assert.equal((await message(ownerBack, 'swap-result')).ok, false, 'Locked rooms cannot swap');
-      ownerBack.send({type:'swap', from:resumedOwner.id,to:null,fromSlot:7,toSlot:6});
-      assert.equal((await message(ownerBack, 'swap-result')).ok, false, 'Locked rooms cannot move');
-      ownerBack.send({type:'leave'});
-      assert.equal((await message(two, 'closed')).reason, 'host-left');
-      console.log('Seat swaps preserved identity, host authority, reconnects and lock boundaries.');
+      await message(owner,'room',v => v.players.some(p=>p.id===g3.id&&p.reconnectMs>0));
+      await swap(two,host.id,7,2,g3.id,false,'Reserved priority seat cannot be replaced');
+      const incoming = await connect({type:'join',code:host.code});
+      const g5 = await message(incoming,'joined');
+      assert.equal(g5.slot,3,'New entrant takes the lowest unreserved number');
+      incoming.send({type:'leave'});
+      await roster(owner,[[1,g2.id],[2,g3.id],[7,host.id],[12,g4.id]]);
+      const threeBack = await connect({type:'resume',code:host.code,token:g3.resumeToken});
+      const resumedThree = await message(threeBack,'joined');
+      assert.equal(resumedThree.slot,2,'Temporary disconnect keeps priority seat');
+      await roster(owner,[[1,g2.id],[2,resumedThree.id],[7,host.id],[12,g4.id]]);
+      threeBack.send({type:'leave'});
+      await roster(owner,[[1,g2.id],[2,host.id],[12,g4.id]]);
+      await roster(four,[[1,g2.id],[2,host.id],[12,g4.id]]);
+      two.send({type:'leave'});
+      await roster(owner,[[1,g4.id],[2,host.id]]);
+      four.send({type:'leave'});
+      await roster(owner,[[1,host.id]]);
+      owner.send({type:'lock',players:[host.id]});
+      await message(owner,'room',v=>v.locked&&v.players.length===1&&v.players[0].slot===1);
+      owner.send({type:'leave'});
+
+      const playing = await connect({type:'create'});
+      const h = await message(playing,'joined');
+      const opponent = await connect({type:'join',code:h.code});
+      const g = await message(opponent,'joined');
+      const extra = await connect({type:'join',code:h.code});
+      const e = await message(extra,'joined');
+      playing.send({type:'lock',players:[h.id,g.id,e.id]});
+      await message(playing,'room',v=>v.locked);
+      await swap(playing,e.id,3,1,h.id,false,'Locked rooms cannot swap');
+      opponent.send({type:'leave'});
+      await roster(playing,[[1,h.id],[3,e.id]]);
+      playing.send({type:'leave'});
+      await message(extra,'closed');
+      console.log('Priority seats accept replacements, preserve reconnect and solo start, refill on leave, and never remap a running match.');
     }
 
     async function verifyReconnect() {
@@ -235,14 +227,13 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       back.ws.close();
       await message(ownerBack, 'room', value => value.players.some(member =>
         member.slot === 2 && member.reconnectMs > 0));
-      await message(ownerBack, 'room', value => !value.players.some(member => member.slot === 2));
+      await message(ownerBack, 'room', value => value.players.some(member => member.slot === 2 && member.id !== joined.id && member.reconnectMs === undefined));
       const expired = await connect({type: 'resume', code, token: guestToken});
       assert.equal((await message(expired, 'error')).reason, 'resume-expired');
+      other.send({type: 'leave'});
+      await message(ownerBack, 'room', value => value.host === resumed.id && value.players.length === 1);
       const replacement = await connect({type: 'join', code});
       assert.equal((await message(replacement, 'joined')).slot, 2);
-      other.send({type: 'leave'});
-      await message(ownerBack, 'room', value => value.host === resumed.id &&
-        !value.players.some(member => member.slot === 3));
       ownerBack.send({type: 'leave'});
       assert.equal((await message(replacement, 'closed')).reason, 'host-left');
 

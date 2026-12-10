@@ -119,6 +119,8 @@ function updateRoom() {
   $('seat').textContent = label.seat + ' ' + room.slot;
   $('start').hidden = !room.isHost;
   $('start').disabled = running || startRequested || swapPending || !game ||
+    !players.some(player => player.slot === 1) ||
+    (players.length > 1 && !players.some(player => player.slot === 2)) ||
     players.some(player => player.reconnectAt !== undefined ||
       (player.id !== room.id && !ready.has(player.id)));
   renderLobbyPlayers(players);
@@ -135,13 +137,15 @@ function renderLobbyPlayers(players) {
       const item = document.createElement('div');
       item.className = 'seat';
       item.dataset.slot = slot;
+      if (slot <= 2) item.classList.add('priority-seat');
       const name = document.createElement('b');
       name.textContent = player ? slot + '. ' + (player.name || label.player) : slot + '.';
       item.append(name);
-      if (slot > PORTS - 2) {
+      if (slot <= 2 || slot > PORTS - 2) {
         const role = document.createElement('span');
         role.className = 'seat-role';
-        role.textContent = 'Вратарь';
+        role.textContent = slot === 1 ? 'Управление игрой' : slot === 2 ? 'Выбор команды' : 'Вратарь';
+        if (slot === 1) role.title = 'Управление игрой и выбор команды';
         item.append(role);
       }
       const state = document.createElement('span');
@@ -150,7 +154,7 @@ function renderLobbyPlayers(players) {
       if (player) {
         item.classList.add('occupied');
         item.dataset.player = player.id;
-        item.draggable = canSwapSeats() && player.reconnectAt === undefined;
+        item.draggable = slot > 2 && canSwapSeats() && player.reconnectAt === undefined;
         if (player.id === room.id) item.classList.add('mine');
         if (player.reconnectAt !== undefined) {
           key = 'reconnecting';
@@ -175,7 +179,7 @@ function renderLobbyPlayers(players) {
 }
 
 function canSwapSeats() {
-  return !!room?.isHost && room.canSignal && room.room?.swapAllowed === true &&
+  return room?.slot === 1 && room.canSignal && room.room?.swapAllowed === true &&
     !room.room.locked && !running && !startRequested && !swapPending;
 }
 
@@ -198,7 +202,7 @@ function setupLobbyDrag() {
   const targetAt = event => {
     const card = cardAt(event);
     return dragSource && canSwapSeats() && card && Number(card.dataset.slot) !== dragSource.slot &&
-      (card.dataset.state === 'empty' || card.draggable) ? card : null;
+      (card.dataset.state === 'empty' || (card.dataset.player && card.dataset.state !== 'reconnecting')) ? card : null;
   };
   roster.addEventListener('dragstart', event => {
     const card = cardAt(event);

@@ -301,6 +301,7 @@ button.primary:hover:not(:disabled) { background: #f3fbac; }
 .seat b,
 .seat-role { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seat-role { font-size: 12px; font-weight: 400; }
+.priority-seat .seat-role { color: var(--accent); white-space: normal; overflow-wrap: anywhere; }
 .seat-state {
   position: absolute;
   width: 1px;
