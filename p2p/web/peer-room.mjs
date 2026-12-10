@@ -11,6 +11,7 @@ export class PeerRoom {
     this.retryCounts = new Map();
     this.attemptCounter = 0;
     this.incomingAttempt = 0;
+    this.retryRequests = 0;
   }
 
   connect(request, timeout = 10000) {
@@ -49,6 +50,10 @@ export class PeerRoom {
             .then(() => this.accept(link, message.signal))
             .catch(error => this.negotiationFailed(link, error));
         }
+      } else if (message.type === 'link-retry') {
+        const link = this.links.get(message.from);
+        if (this.isHost && !this.room?.locked && message.hostEpoch === this.hostEpoch &&
+            link?.attempt === message.attempt) this.drop(link.id, 'direct', link);
       } else if (message.type === 'error') {
         clearTimeout(this.socketTimer);
         this.events.error(message.reason);
@@ -79,6 +84,7 @@ export class PeerRoom {
     if (own) this.slot = own.slot;
     if (hostChanged) {
       this.incomingAttempt = 0;
+      this.retryRequests = 0;
       this.clearRetries();
       this.resetting = true;
       for (const id of this.links.keys()) this.drop(id);
@@ -112,7 +118,8 @@ export class PeerRoom {
   incoming(id, attempt) {
     if (this.isHost || id !== this.host) return null;
     const link = this.makeLink(id, attempt);
-    link.pc.ondatachannel = event => this.attach(link, event.channel);
+    if (this.room?.negotiatedChannels) this.attach(link, link.pc.createDataChannel('goal3', {negotiated:true,id:0}));
+    else link.pc.ondatachannel = event => this.attach(link, event.channel);
     return link;
   }
 
@@ -120,7 +127,10 @@ export class PeerRoom {
     const pc = new RTCPeerConnection(ICE);
     const link = {id, attempt, pc, pending: [], negotiation: Promise.resolve()};
     this.links.set(id, link);
-    link.timer = setTimeout(() => this.drop(id, 'direct', link), DIRECT_TIMEOUT);
+    link.timer = setTimeout(() => {
+      if (link.channel?.readyState === 'open') link.channel.onopen();
+      else this.drop(id, 'direct', link);
+    }, DIRECT_TIMEOUT);
     pc.onicecandidate = event => {
       if (event.candidate && this.links.get(id) === link) {
         this.signal({type: 'signal', to: id, attempt,
@@ -135,7 +145,8 @@ export class PeerRoom {
 
   offer(id) {
     const link = this.makeLink(id, ++this.attemptCounter);
-    this.attach(link, link.pc.createDataChannel('goal3'));
+    const options = this.room?.negotiatedChannels ? {negotiated:true,id:0} : undefined;
+    this.attach(link, link.pc.createDataChannel('goal3', options));
     link.negotiation = this.describe(link).catch(error => this.negotiationFailed(link, error));
   }
 
@@ -219,11 +230,17 @@ export class PeerRoom {
     this.links.delete(id);
     clearTimeout(link.timer);
     if (error === 'direct' && link.pc.connectionState) {
-      console.warn('Direct channel closed:', link.pc.connectionState, link.pc.iceConnectionState, link.pc.signalingState);
+      console.warn('Direct channel closed:', link.pc.connectionState, link.pc.iceConnectionState, link.pc.signalingState, link.channel?.readyState);
     }
     link.channel?.close();
     link.pc.close();
     if (!this.closed) this.events.peer(id, false, error);
+    if (error && !this.closed && !this.resetting && !this.isHost && this.canSignal &&
+        !this.room?.locked && this.room?.negotiatedChannels && id === this.host && this.retryRequests < 2 &&
+        Number.isSafeInteger(link.attempt)) {
+      this.retryRequests++;
+      this.signal({type:'link-retry',hostEpoch:this.hostEpoch,attempt:link.attempt});
+    }
     this.retryLink(id);
   }
 

@@ -131,6 +131,7 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
         const state = await roster(c,[[1,g2.id],[2,g3.id],[3,host.id],[4,g4.id]]);
         assert.equal(state.host,g2.id,'Host authority follows slot 1');
         assert.equal(state.hostEpoch,1,'Host transfer creates a new topology generation');
+        assert.equal(state.negotiatedChannels,true);
       }
       await swap(owner,g4.id,4,12,null,false,'Former 1P no longer has reorder authority');
       await swap(two,g2.id,3,1,host.id,false,'Stale swap cannot be replayed');
@@ -145,6 +146,9 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       assert.equal(signal.signal.sdp,'CURRENT');
       assert.equal(signal.from,g2.id);
       assert.equal(signal.attempt,2);
+      owner.send({type:'link-retry',hostEpoch:0,attempt:1});
+      owner.send({type:'link-retry',hostEpoch:1,attempt:2});
+      assert.equal((await message(two,'link-retry')).attempt,2);
       owner.send({type:'lock',players:[host.id,g2.id,g3.id,g4.id]});
       await swap(two,g4.id,4,12,null,true,'New 1P can move an ordinary player to the keeper seat');
       await roster(owner,[[1,g2.id],[2,g3.id],[3,host.id],[12,g4.id]]);
