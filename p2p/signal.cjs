@@ -79,7 +79,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     }));
     players.sort((left, right) => left.slot - right.slot);
     for (const peer of room.peers.values()) {
-      send(peer, {type: 'room', code: room.code, host: room.host.id, players, locked: room.locked,
+      send(peer, {type: 'room', code: room.code, host: room.host.id, hostEpoch: room.hostEpoch, players, locked: room.locked,
         recoverable: room.locked, swapAllowed: canSwap(room)});
     }
   }
@@ -89,7 +89,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     do {
       code = Array.from({length: 8}, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     } while (rooms.has(code));
-    const room = {code, host, peers: new Map(), locked: false};
+    const room = {code, host, hostEpoch: 0, peers: new Map(), locked: false};
     rooms.set(code, room);
     return room;
   }
@@ -97,19 +97,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
   function fillPrioritySlots(room) {
     if (room.locked) return;
     const members = [...room.peers.values()];
-    for (const slot of [1, 2]) {
-      if (members.some(member => member.slot === slot)) continue;
-      const available = members.filter(member => member.slot > 2 && member.slotSwap &&
+    if (!members.some(member => member.slot === 2)) {
+      const next = members.filter(member => member.slot > 2 && member.slotSwap &&
         !member.reconnectUntil && member.ws.readyState === WebSocket.OPEN)
-        .sort((left, right) => left.slot - right.slot);
-      // If only one participant remains, their controller must be 1P.
-      const lone = slot === 1 && members.length === 1 && members[0].slot === 2 &&
-        members[0].slotSwap && !members[0].reconnectUntil && members[0].ws.readyState === WebSocket.OPEN;
-      const next = available[0] || (lone ? members[0] : null);
-      if (next) {
-        next.slot = slot;
-        room.swapped = true;
-      }
+        .sort((left, right) => left.slot - right.slot)[0];
+      if (next) { next.slot = 2; room.swapped = true; }
     }
   }
 
@@ -148,7 +140,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       peer.romTicket = randomBytes(24).toString('base64url');
       romTickets.set(peer.romTicket, peer);
     }
-    send(peer, {type: 'joined', id: peer.id, code: room.code, slot: peer.slot, host: room.host.id,
+    send(peer, {type: 'joined', id: peer.id, code: room.code, slot: peer.slot, host: room.host.id, hostEpoch: room.hostEpoch,
       romTicket: peer.romTicket, resumeToken});
     broadcast(room);
   }
@@ -159,7 +151,9 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     const token = typeof data.token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(data.token) && data.token;
     const previous = token && [...room.peers.values()].find(member => member.resumeToken === token);
     if (!previous) { send(peer, {type: 'error', reason: 'resume-expired'}); return; }
-    if (room.swapped && !peer.slotSwap) { send(peer, {type: 'error', reason: UPDATE_REQUIRED}); return; }
+    if ((room.swapped && !peer.slotSwap) || (room.hostTransferred && !peer.hostTransfer)) {
+      send(peer, {type: 'error', reason: UPDATE_REQUIRED}); return;
+    }
     if (!previous.reconnectUntil) { send(peer, {type: 'error', reason: 'resume-active'}); return; }
     if (previous.reconnectUntil <= Date.now()) {
       remove(previous);
@@ -169,12 +163,13 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     clearTimeout(previous.reconnectTimer);
     room.peers.delete(previous.id);
     previous.room = null;
-    if (room.host === previous) room.host = peer;
+    if (room.host === previous) { room.host = peer; room.hostEpoch++; }
     attach(peer, room, previous.slot, previous.name, previous.resumeToken);
   }
 
   function enter(peer, data) {
     peer.slotSwap = data.slotSwap === true;
+    peer.hostTransfer = data.hostTransfer === true;
     if (data.type === 'resume') { resume(peer, data); return; }
     if (data.type !== 'create' && data.type !== 'join') return;
     if (data.reconnect !== true || data.matchRecovery !== true) {
@@ -195,7 +190,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
       send(peer, {type: 'error', reason: 'started'});
       return;
     }
-    if (room.swapped && !peer.slotSwap) {
+    if ((room.swapped && !peer.slotSwap) || (room.hostTransferred && !peer.hostTransfer)) {
       send(peer, {type: 'error', reason: UPDATE_REQUIRED});
       return;
     }
@@ -211,7 +206,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
   }
 
   function canSwap(room) {
-    return !room.locked && [...room.peers.values()].every(member => member.slotSwap);
+    return !room.locked && [...room.peers.values()].every(member => member.slotSwap && member.hostTransfer);
   }
 
   function swap(peer, data) {
@@ -220,7 +215,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     const targetSlot = data.toSlot;
     const to = [...room.peers.values()].find(member => member.slot === targetSlot);
     const empty = data.to === null;
-    if (peer.slot !== 1 || !canSwap(room) || !from || from.slot <= 2 ||
+    if (peer !== room.host || peer.slot !== 1 || !canSwap(room) || !from || from.slot <= 2 ||
         !Number.isInteger(targetSlot) || targetSlot < 1 || targetSlot > CAPACITY ||
         from.slot !== data.fromSlot || from.slot === targetSlot ||
         from.reconnectUntil || from.ws.readyState !== WebSocket.OPEN ||
@@ -231,6 +226,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     const previousSlot = from.slot;
     from.slot = targetSlot;
     if (to) to.slot = previousSlot;
+    if (targetSlot === 1) {
+      room.host = from;
+      room.hostEpoch++;
+      room.hostTransferred = true;
+    }
     room.swapped = true;
     broadcast(room);
     send(peer, {type: 'swap-result', ok: true});
@@ -238,6 +238,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
 
   function forward(peer, data) {
     const room = peer.room;
+    if (room.hostTransferred && data.hostEpoch !== room.hostEpoch) return;
     const target = room.peers.get(data.to);
     if (!target || target.reconnectUntil || target === peer ||
         (target !== room.host && peer !== room.host)) return;
@@ -246,11 +247,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     if (signal.type === 'offer' || signal.type === 'answer') {
       const expected = peer === room.host ? 'offer' : 'answer';
       if (signal.type !== expected || typeof signal.sdp !== 'string' || signal.sdp.length > 12000) return;
-      send(target, {type: 'signal', from: peer.id, signal: {type: expected, sdp: signal.sdp}});
+      send(target, {type: 'signal', from: peer.id, hostEpoch: room.hostEpoch, signal: {type: expected, sdp: signal.sdp}});
     } else if (signal.type === 'candidate' && typeof signal.candidate === 'string' &&
                signal.candidate.length <= 2048) {
       const {candidate, sdpMid, sdpMLineIndex, usernameFragment} = signal;
-      send(target, {type: 'signal', from: peer.id,
+      send(target, {type: 'signal', from: peer.id, hostEpoch: room.hostEpoch,
         signal: {type: 'candidate', candidate, sdpMid, sdpMLineIndex, usernameFragment}});
     }
   }

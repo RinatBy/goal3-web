@@ -17,7 +17,7 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       ws, inbox,
       open: once(ws, 'open'),
       send(data) {
-        const flags = data.type === 'create' || data.type === 'join' ? {reconnect: true, matchRecovery: true, slotSwap: true} : data.type === 'resume' ? {slotSwap: true} : {};
+        const flags = data.type === 'create' || data.type === 'join' ? {reconnect: true, matchRecovery: true, slotSwap: true, hostTransfer: true} : data.type === 'resume' ? {slotSwap: true, hostTransfer: true} : {};
         ws.send(JSON.stringify({...flags, ...data}));
       }
     };
@@ -114,7 +114,7 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       const g4 = await message(four, 'joined');
       await roster(owner, [[1,host.id],[2,g2.id],[3,g3.id],[4,g4.id]]);
       await swap(two, g3.id, 3, 2, g2.id, false, 'Non-host cannot swap');
-      const old = await connect({type:'join', code:host.code, slotSwap:false});
+      const old = await connect({type:'join', code:host.code, hostTransfer:false});
       await message(old, 'joined');
       await message(owner, 'room', v => v.players.length === 5 && !v.swapAllowed);
       await swap(owner,g3.id,3,2,g2.id,false,'Mixed versions cannot swap');
@@ -129,15 +129,25 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       await swap(owner,g2.id,3,1,host.id,true,'3P can replace 1P');
       for (const c of [owner,two,three,four]) {
         const state = await roster(c,[[1,g2.id],[2,g3.id],[3,host.id],[4,g4.id]]);
-        assert.equal(state.host,host.id,'Lobby host rights follow identity');
+        assert.equal(state.host,g2.id,'Host authority follows slot 1');
+        assert.equal(state.hostEpoch,1,'Host transfer creates a new topology generation');
       }
       await swap(owner,g4.id,4,12,null,false,'Former 1P no longer has reorder authority');
       await swap(two,g2.id,3,1,host.id,false,'Stale swap cannot be replayed');
       const legacy = await connect({type:'join',code:host.code,slotSwap:false});
       assert.match((await message(legacy,'error')).reason, /Ctrl\+F5/);
+      const stale = await connect({type:'join',code:host.code,hostTransfer:false});
+      assert.match((await message(stale,'error')).reason, /Ctrl\+F5/);
+      // The new host can negotiate; obsolete topology signals must not leak into its links.
+      two.send({type:'signal',to:host.id,hostEpoch:0,signal:{type:'offer',sdp:'STALE'}});
+      two.send({type:'signal',to:host.id,hostEpoch:1,signal:{type:'offer',sdp:'CURRENT'}});
+      const signal = await message(owner,'signal');
+      assert.equal(signal.signal.sdp,'CURRENT');
+      assert.equal(signal.from,g2.id);
+      owner.send({type:'lock',players:[host.id,g2.id,g3.id,g4.id]});
       await swap(two,g4.id,4,12,null,true,'New 1P can move an ordinary player to the keeper seat');
       await roster(owner,[[1,g2.id],[2,g3.id],[3,host.id],[12,g4.id]]);
-      await swap(two,host.id,3,7,null,true,'New 1P can move the technical host');
+      await swap(two,host.id,3,7,null,true,'New 1P can move the former host');
       await roster(owner,[[1,g2.id],[2,g3.id],[7,host.id],[12,g4.id]]);
       await swap(two,host.id,7,12,null,false,'Occupied seat cannot be overwritten');
       for (const toSlot of [0,13,7,4.5]) await swap(two,host.id,7,toSlot,null,false,'Invalid destination');
@@ -156,13 +166,19 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       threeBack.send({type:'leave'});
       await roster(owner,[[1,g2.id],[2,host.id],[12,g4.id]]);
       await roster(four,[[1,g2.id],[2,host.id],[12,g4.id]]);
-      two.send({type:'leave'});
-      await roster(owner,[[1,g4.id],[2,host.id]]);
-      four.send({type:'leave'});
-      await roster(owner,[[1,host.id]]);
-      owner.send({type:'lock',players:[host.id]});
-      await message(owner,'room',v=>v.locked&&v.players.length===1&&v.players[0].slot===1);
       owner.send({type:'leave'});
+      const afterFormerHost = await roster(two,[[1,g2.id],[2,g4.id]]);
+      assert.equal(afterFormerHost.host,g2.id,'Leaving the former host cannot close the room');
+      two.ws.close();
+      await message(four,'room',v=>v.players.some(p=>p.id===g2.id&&p.reconnectMs>0));
+      const twoBack = await connect({type:'resume',code:host.code,token:g2.resumeToken});
+      const resumedTwo = await message(twoBack,'joined');
+      assert.deepEqual([resumedTwo.slot,resumedTwo.host,resumedTwo.hostEpoch],[1,resumedTwo.id,2]);
+      four.send({type:'leave'});
+      await roster(twoBack,[[1,resumedTwo.id]]);
+      twoBack.send({type:'lock',players:[resumedTwo.id]});
+      await message(twoBack,'room',v=>v.locked&&v.players.length===1&&v.players[0].slot===1);
+      twoBack.send({type:'leave'});
 
       const playing = await connect({type:'create'});
       const h = await message(playing,'joined');
@@ -177,7 +193,7 @@ async function verify(url, origin, romVersion, reconnectMs = 0) {
       await roster(playing,[[1,h.id],[3,e.id]]);
       playing.send({type:'leave'});
       await message(extra,'closed');
-      console.log('Priority seats accept replacements, preserve reconnect and solo start, refill on leave, and never remap a running match.');
+      console.log('Priority seats accept replacements, transfer host authority, preserve reconnect and solo start, refill on leave, and never remap a running match.');
     }
 
     async function verifyReconnect() {

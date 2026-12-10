@@ -144,8 +144,8 @@ function renderLobbyPlayers(players) {
       if (slot <= 2 || slot > PORTS - 2) {
         const role = document.createElement('span');
         role.className = 'seat-role';
-        role.textContent = slot === 1 ? 'Управление игрой' : slot === 2 ? 'Выбор команды' : 'Вратарь';
-        if (slot === 1) role.title = 'Управление игрой и выбор команды';
+        role.textContent = slot === 1 ? 'Ведущий' : slot === 2 ? 'Выбор команды' : 'Вратарь';
+        if (slot === 1) role.title = 'Ведущий: управление игрой и выбор команды';
         item.append(role);
       }
       const state = document.createElement('span');
@@ -179,7 +179,7 @@ function renderLobbyPlayers(players) {
 }
 
 function canSwapSeats() {
-  return room?.slot === 1 && room.canSignal && room.room?.swapAllowed === true &&
+  return !!room?.isHost && room.slot === 1 && room.canSignal && room.room?.swapAllowed === true &&
     !room.room.locked && !running && !startRequested && !swapPending;
 }
 
@@ -430,8 +430,8 @@ function enter(type) {
       }
     }
   });
-  const request = restoring ? {type, ...resumeSession, slotSwap: true} :
-    {type, reconnect: true, matchRecovery: true, slotSwap: true, name: $('name').value,
+  const request = restoring ? {type, ...resumeSession, slotSwap: true, hostTransfer: true} :
+    {type, reconnect: true, matchRecovery: true, slotSwap: true, hostTransfer: true, name: $('name').value,
       code: $('code').value.trim().toUpperCase()};
   room.connect(request, Math.min(10000, remaining));
 }

@@ -29,6 +29,7 @@ export class PeerRoom {
         clearTimeout(this.socketTimer);
         this.id = message.id;
         this.host = message.host;
+        this.hostEpoch = message.hostEpoch;
         this.slot = message.slot;
         this.romTicket = message.romTicket;
         this.resumeToken = message.resumeToken;
@@ -37,6 +38,7 @@ export class PeerRoom {
       } else if (message.type === 'swap-result') {
         this.events.swap?.(message);
       } else if (message.type === 'signal') {
+        if (Number.isInteger(message.hostEpoch) && message.hostEpoch !== this.hostEpoch) return;
         const link = this.links.get(message.from) || this.incoming(message.from);
         if (link) {
           link.negotiation = link.negotiation
@@ -56,6 +58,7 @@ export class PeerRoom {
   get canSignal() { return this.socket?.readyState === WebSocket.OPEN; }
 
   signal(message) {
+    if (message.type === 'signal' && Number.isInteger(this.hostEpoch)) message = {...message, hostEpoch: this.hostEpoch};
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
@@ -64,10 +67,13 @@ export class PeerRoom {
     for (const player of message.players) {
       if (Number.isFinite(player.reconnectMs)) player.reconnectAt = now + player.reconnectMs;
     }
+    const hostChanged = this.host !== message.host || this.hostEpoch !== message.hostEpoch;
     this.room = message;
     this.host = message.host;
+    this.hostEpoch = message.hostEpoch;
     const own = message.players.find(player => player.id === this.id);
     if (own) this.slot = own.slot;
+    if (hostChanged) for (const id of this.links.keys()) this.drop(id);
     const players = new Set(message.players.filter(player => player.reconnectAt === undefined)
       .map(player => player.id));
     for (const id of this.links.keys()) if (!players.has(id)) this.drop(id);
