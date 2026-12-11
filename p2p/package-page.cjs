@@ -22,6 +22,7 @@ const html = fs.readFileSync(path.join(source, 'index.html'), 'utf8')
   .replace('href="bridge.c"', 'href="' + assetDir + '/bridge.c"')
   .replace('href="build.sh"', 'href="' + assetDir + '/build.sh"');
 fs.writeFileSync(path.join(output, 'index.html'), html);
+fs.copyFileSync(path.join(source, 'guide.html'), path.join(output, 'guide.html'));
 fs.writeFileSync(path.join(output, '.nojekyll'), '');
 fs.writeFileSync(path.join(output, 'CNAME'), 'goal3.uplay2.ru\n');
 console.log('Packaged browser game and corresponding emulator source: ' + assetDir);
