@@ -19,11 +19,15 @@ async function get(path) {
       const script = html.match(/src="(assets\/[a-f0-9]{16}\/client\.mjs)"/)?.[1];
       assert.ok(script, 'Missing content-addressed browser entry point');
       assert.match(html, /class="keyboard-guide"/);
-      assert.match(html, /href="guide\.html"/);
-      const guide = await get('guide.html');
+      assert.match(html, /<a class="home-guide" href="\/guide\/">Справочник игрока<\/a>/);
+      const guide = await get('guide/');
       assert.match(guide.headers.get('content-type'), /text\/html/);
       const guideHtml = await guide.text();
       assert.match(guideHtml, /<title>Goal 3 Online — Справочник игрока<\/title>/);
+      assert.match(guideHtml, /<link rel="canonical" href="https:\/\/goal3\.uplay2\.ru\/guide\/">/);
+      assert.match(guideHtml, /<a class="back" href="\/">Вернуться в игру<\/a>/);
+      const legacyGuide = await (await get('guide.html')).text();
+      assert.match(legacyGuide, /location\.replace\('\/guide\/' \+ location\.search \+ location\.hash\)/);
       assert.match(guideHtml, /Основное управление/);
       assert.match(guideHtml, /Как сделать суперудар/);
       const style = await (await get(script.replace('client.mjs', 'style.css'))).text();
