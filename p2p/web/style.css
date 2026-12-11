@@ -97,6 +97,22 @@ main:has(#match:not([hidden])) h1 { font-size: clamp(30px, 5vw, 52px); }
   gap: 18px;
   max-width: 580px;
 }
+/* Player guide is visible only on the home screen. */
+.home-guide {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 19px;
+  color: var(--accent);
+  font-size: 17px;
+  font-weight: 750;
+  text-decoration: none;
+  text-underline-offset: 4px;
+}
+#home[hidden] + .home-guide { display: none; }
+.home-guide:hover, .home-guide:focus-visible { text-decoration: underline; color: #f3fbac; }
+.home-guide:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+
 #home input {
   font-size: 15px;
   font-weight: 600;
