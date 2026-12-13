@@ -47,10 +47,11 @@ const web = createServer(async (req, res) => {
     let body = await readFile(resolve(webroot, file));
     if (file === 'index.html') {
       const ws = 'ws://127.0.0.1:' + server.http.address().port + '/ws';
-      body = body.toString().replace('wss://goal3-api.uplay2.ru/p2p/ws', ws);
+      body = body.toString().replace(/wss:\/\/goal3-api\.uplay2\.ru\/p2p(?:-t343)?\/ws/, ws);
     }
-    if (file === 'game-core.mjs') body = body.toString().replace(/const ROM_SHA256 = '[a-f0-9]+'/,
-      "const ROM_SHA256 = '" + digest + "'");
+    if (file === 'game-core.mjs') body = body.toString()
+      .replace(/const ROM_SHA256 = '[a-f0-9]+'/, "const ROM_SHA256 = '" + digest + "'")
+      .replace('bytes.length !== T343_ROM_SIZE', 'bytes.length !== ' + rom.length);
     res.writeHead(200, {'Content-Type': mime[file.split('.').at(-1)]}).end(body);
   } catch {
     res.writeHead(500).end();

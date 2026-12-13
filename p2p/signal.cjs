@@ -11,7 +11,7 @@ const HEARTBEAT_MS = 15000;
 const RECONNECT_MS = 45000;
 const UPDATE_REQUIRED = 'Обнови страницу игры (Ctrl+F5) и войди снова.';
 
-function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = null,
+function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = null, sameOrigin = null,
   reconnectMs = RECONNECT_MS} = {}) {
   const rooms = new Map();
   const romTickets = new Map();
@@ -21,7 +21,7 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
     if (romVersion && req.url === '/rom/' + romVersion) {
       res.setHeader('Vary', 'Origin');
       res.setHeader('Cache-Control', 'no-store');
-      const origin = req.headers.origin;
+      const origin = req.headers.origin ?? sameOrigin;
       if (!allowedOrigins.has(origin)) { res.writeHead(403).end(); return; }
       res.setHeader('Access-Control-Allow-Origin', origin);
       if (req.method === 'OPTIONS') {
@@ -337,8 +337,11 @@ function createSignalingServer({origins = ['https://goal3.uplay2.ru'], rom = nul
 
 if (require.main === module) {
   const rom = process.env.GOAL3_ROM ? readFileSync(process.env.GOAL3_ROM) : null;
-  const signal = createSignalingServer({rom});
-  signal.http.listen(8094, '127.0.0.1', () => console.log('Goal 3 signaling ready'));
+  const sameOrigin = process.env.GOAL3_SIGNAL_ORIGIN;
+  const origins = sameOrigin ? [sameOrigin] : undefined;
+  const signal = createSignalingServer({rom, origins, sameOrigin});
+  const port = Number(process.env.GOAL3_SIGNAL_PORT ?? 8094);
+  signal.http.listen(port, '127.0.0.1', () => console.log('Goal 3 signaling ready'));
   process.once('SIGTERM', () => signal.close().then(() => process.exit(0)));
 }
 module.exports = {createSignalingServer};

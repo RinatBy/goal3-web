@@ -9,9 +9,15 @@
 extern uint8_t *CHRptr[128];
 extern uint32_t CHRsize[32];
 
-enum { PORTS = 12 };
+enum {
+    PORTS = 12,
+    T343_ROM_SIZE = 10485776,
+    MAX_CORE_STATE_SIZE = 1024 * 1024,
+    MAX_T343_STATE_SIZE = 16 * 1024 * 1024
+};
 static uint8_t pads[PORTS];
 static bool loaded;
+static bool t343;
 static uint8_t *state_layout;
 static size_t state_size;
 static uint8_t *original_chr;
@@ -61,6 +67,11 @@ static bool environment(unsigned command, void *data) {
             var->value = "4player";
             return true;
         }
+        if (t343 && strcmp(var->key, "fceumm_nospritelimit") == 0) {
+            /* In the pinned fork, "disabled" sets the extended OAM limit to 256. */
+            var->value = "disabled";
+            return true;
+        }
     }
     if (command == RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE) {
         *(bool *)data = false;
@@ -88,6 +99,7 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 
 EMSCRIPTEN_KEEPALIVE int goal3_load(const void *rom, size_t length) {
     if (loaded || length < 16 || memcmp(rom, "NES\x1a", 4) != 0) return 0;
+    t343 = length == T343_ROM_SIZE;
     retro_set_environment(environment);
     retro_set_video_refresh(deliver_video);
     retro_set_audio_sample(sample);
@@ -101,7 +113,8 @@ EMSCRIPTEN_KEEPALIVE int goal3_load(const void *rom, size_t length) {
         retro_set_controller_port_device(port, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 1));
     state_size = retro_serialize_size();
     chr_size = CHRsize[0];
-    if (state_size < 16 || state_size > 1024 * 1024 || chr_size > 1024 * 1024 - state_size) return 0;
+    const size_t max_total = t343 ? MAX_T343_STATE_SIZE : MAX_CORE_STATE_SIZE;
+    if (state_size < 16 || state_size > MAX_CORE_STATE_SIZE || chr_size > max_total - state_size) return 0;
     state_layout = malloc(state_size);
     original_chr = chr_size ? malloc(chr_size) : NULL;
     if (!state_layout || (chr_size && (!original_chr || !CHRptr[0])) ||

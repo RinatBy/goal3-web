@@ -1,12 +1,14 @@
 import createCore from './goal3-core.mjs';
 import {attachMenuHover} from './menu-hover.mjs';
 
-const ROM_SHA256 = '14051a7d4b3a4608263f267c7b306411582b227863205f1d79167bd3c6921628';
+const ROM_SHA256 = '15aa51e173dc2fe484e6e06818101eb703505108a64356aa6890aed5e2f69f81';
+const T343_ROM_SIZE = 10485776;
 const PORTS = 12;
-const MAX_STATE_SIZE = 1024 * 1024;
+const MAX_STATE_SIZE = 16 * 1024 * 1024;
+const STATE_BLOCK_BYTES = 4096;
 
 async function validateRom(bytes) {
-  if (bytes.length !== 524304) throw new Error('rom');
+  if (bytes.length !== T343_ROM_SIZE) throw new Error('rom');
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   const digest = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
   if (digest !== ROM_SHA256) throw new Error('rom');
@@ -25,12 +27,53 @@ export async function fetchRom(signalUrl, ticket, signal) {
   if (!ticket) throw new Error('rom-network');
   const response = await fetch(url, {
     headers: {Authorization: 'Bearer ' + ticket}, cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)])
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)])
   });
   if (!response.ok) throw new Error('rom-network');
   const bytes = await validateRom(new Uint8Array(await response.arrayBuffer()));
   await cache?.put(url.href, new Response(bytes)).catch(() => {});
   return bytes;
+}
+
+function encodeState(raw, bitmapBytes) {
+  // Most cartridge graphics stay unchanged. Store one bit per nonzero block.
+  const bitmap = new Uint8Array(bitmapBytes);
+  const blocks = [];
+  let length = bitmapBytes;
+  for (let offset = 0, index = 0; offset < raw.length; offset += STATE_BLOCK_BYTES, index++) {
+    const end = Math.min(offset + STATE_BLOCK_BYTES, raw.length);
+    let first = offset;
+    while (first < end && raw[first] === 0) first++;
+    if (first === end) continue;
+    bitmap[index >> 3] |= 1 << (index & 7);
+    blocks.push(raw.subarray(offset, end));
+    length += end - offset;
+  }
+  const result = new Uint8Array(length);
+  result.set(bitmap);
+  let offset = bitmapBytes;
+  for (const block of blocks) {
+    result.set(block, offset);
+    offset += block.length;
+  }
+  return result;
+}
+
+function decodeState(packed, raw, bitmapBytes) {
+  const blocks = Math.ceil(raw.length / STATE_BLOCK_BYTES);
+  const excessBits = bitmapBytes * 8 - blocks;
+  if (excessBits && packed[bitmapBytes - 1] >> (8 - excessBits)) return false;
+  raw.fill(0);
+  let read = bitmapBytes;
+  for (let index = 0; index < blocks; index++) {
+    if (!(packed[index >> 3] & (1 << (index & 7)))) continue;
+    const offset = index * STATE_BLOCK_BYTES;
+    const end = read + Math.min(STATE_BLOCK_BYTES, raw.length - offset);
+    if (end > packed.length) return false;
+    raw.set(packed.subarray(read, end), offset);
+    read = end;
+  }
+  return read === packed.length;
 }
 
 export async function loadGame(bytes, canvas) {
@@ -90,7 +133,11 @@ export async function loadGame(bytes, canvas) {
   if (!statePointer) throw new Error('core');
   const fps = core._goal3_fps();
   audioRate = core._goal3_audio_rate();
-  menuHover = attachMenuHover(canvas);
+  const t343 = bytes.length === T343_ROM_SIZE;
+  const bitmapBytes = t343 ? Math.ceil(stateSize / (8 * STATE_BLOCK_BYTES)) : 0;
+  const acceptsStateSize = size => Number.isSafeInteger(size) &&
+    (t343 ? size >= bitmapBytes && size <= bitmapBytes + stateSize : size === stateSize);
+  if (!t343) menuHover = attachMenuHover(canvas);
   return {
     fps,
     frame(masks) {
@@ -98,14 +145,20 @@ export async function loadGame(bytes, canvas) {
       core._goal3_frame(maskPointer);
     },
     hash: () => core._goal3_ram_hash() >>> 0,
-    stateSize,
+    acceptsStateSize,
     snapshot() {
       if (!core._goal3_save_state(statePointer, stateSize)) throw new Error('checkpoint');
-      return core.HEAPU8.slice(statePointer, statePointer + stateSize);
+      const state = core.HEAPU8.subarray(statePointer, statePointer + stateSize);
+      return t343 ? encodeState(state, bitmapBytes) : state.slice();
     },
     restore(bytes) {
-      if (!(bytes instanceof Uint8Array) || bytes.length !== stateSize) return false;
-      core.HEAPU8.set(bytes, statePointer);
+      if (!(bytes instanceof Uint8Array) || !acceptsStateSize(bytes.length)) return false;
+      const state = core.HEAPU8.subarray(statePointer, statePointer + stateSize);
+      if (t343) {
+        if (!decodeState(bytes, state, bitmapBytes)) return false;
+      } else {
+        state.set(bytes);
+      }
       return !!core._goal3_restore_state(statePointer, stateSize);
     },
     async toggleSound() {

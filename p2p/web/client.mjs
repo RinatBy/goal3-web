@@ -37,7 +37,7 @@ const RECONNECT_MS = 45000;
 const FRAME_QUEUE_LIMIT = 90;
 const GUEST_REPLAY_LIMIT = 60;
 const STATE_TIMEOUT = 15000;
-const SESSION_KEY = 'goal3-lobby-session-v1';
+const SESSION_KEY = 'goal3-t343-lobby-session-v1';
 const $ = id => document.getElementById(id);
 const exitButton = $('leave');
 const lobbyActions = exitButton.parentElement;
@@ -644,7 +644,7 @@ function updateGuestVisibility() {
 function acceptState(id, data) {
   if (!recoverable || !running || !game || !Number.isSafeInteger(data.sync) ||
       !Number.isInteger(data.frame) || data.frame < 0 || data.frame > 0xffffffff ||
-      data.size !== game.stateSize || !Number.isInteger(data.hash)) return;
+      !game.acceptsStateSize(data.size) || !Number.isInteger(data.hash)) return;
   const personal = data.request !== undefined;
   if (personal ? !guestSync || guestSync.request !== data.request || document.hidden : guestSync) return;
   if (!personal) {
