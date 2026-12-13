@@ -736,7 +736,7 @@ try {
         open.onerror = () => reject(open.error);
       });
       return new Promise((resolve, reject) => {
-        const session = JSON.parse(sessionStorage.getItem('goal3-lobby-session-v1'));
+        const session = JSON.parse(sessionStorage.getItem('goal3-t343-lobby-session-v1'));
         const request = db.transaction('latest').objectStore('latest').get(session.token);
         request.onsuccess = () => {
           db.close();
