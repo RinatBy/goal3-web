@@ -288,7 +288,7 @@ try {
     return canvas.clientWidth > 0 && canvas.width === 512 && canvas.height === 224;
   });
   console.log('The host started a match alone and rendered a frame.');
-  for (const viewport of [{width: 1920, height: 1080}, {width: 390, height: 720}]) {
+  for (const viewport of [{width: 1920, height: 1080}, {width: 1280, height: 720}, {width: 390, height: 720}]) {
     await host.setViewportSize(viewport);
     const roster = host.locator('.match-roster');
     await roster.getByText('В игре', {exact: true}).waitFor();
@@ -305,6 +305,28 @@ try {
       assert.ok(Math.abs(side.y - screen.y) <= 1);
     } else {
       assert.ok(side.y >= screen.y + screen.height && Math.abs(side.x - screen.x) <= 1);
+    }
+    if (viewport.width >= 1100) {
+      const narrowFrame = await host.evaluate(() => {
+        const canvas = document.querySelector('#screen');
+        const {width, height} = canvas;
+        try {
+          canvas.width = 256;
+          canvas.height = 224;
+          const frame = canvas.getBoundingClientRect();
+          const controls = document.querySelector('#match .touch').getBoundingClientRect();
+          return {
+            visible: frame.height > 100 && frame.top >= 0 && frame.bottom <= controls.top + 1,
+            fits: controls.bottom <= innerHeight,
+            scale: getComputedStyle(canvas).objectFit
+          };
+        } finally {
+          canvas.width = width;
+          canvas.height = height;
+        }
+      });
+      assert.deepEqual(narrowFrame, {visible: true, fits: true, scale: 'contain'},
+        'A 256×224 cartridge and its controls must fit a desktop browser window');
     }
     const enter = host.getByRole('button', {name: 'На весь экран', exact: true});
     const exit = host.getByRole('button', {name: 'Выйти из полноэкранного режима', exact: true});

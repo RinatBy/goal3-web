@@ -452,6 +452,53 @@ canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   }
 }
 
+@media (min-width: 761px) and (min-height: 500px) {
+  main:has(#match:not([hidden], :fullscreen)) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  main:has(#match:not([hidden], :fullscreen)) #room,
+  #match:not([hidden], :fullscreen) {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  #match:not(:fullscreen) > :is(#match-notice, .touch) { flex: none; }
+
+  #match:not(:fullscreen) .match-stage {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  #match:not(:fullscreen) .screen {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  #match:not(:fullscreen) canvas {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+  }
+
+  #match:not(:fullscreen) .match-roster {
+    max-height: 100%;
+    overflow: auto;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1099px) and (min-height: 500px) {
+  #match:not(:fullscreen) .match-roster { max-height: min(22dvh, 156px); }
+}
+
 .toolbar { margin: 12px 0; }
 
 .keyboard-guide {
