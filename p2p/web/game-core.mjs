@@ -6,6 +6,7 @@ const T343_ROM_SIZE = 10485776;
 const PORTS = 12;
 const MAX_STATE_SIZE = 16 * 1024 * 1024;
 const STATE_BLOCK_BYTES = 4096;
+const T343_BOOT_FRAMES = 240;
 
 async function validateRom(bytes) {
   if (bytes.length !== T343_ROM_SIZE) throw new Error('rom');
@@ -84,9 +85,12 @@ export async function loadGame(bytes, canvas) {
   let output;
   let audioTime = 0;
   let audioRate;
+  let bootFrames = 0;
+  let preparingRestore = false;
   const core = await createCore({
     print: () => {},
     onVideo(pixels, width, height, stride) {
+      if (preparingRestore) return;
       if (!image || image.width !== width || image.height !== height) {
         canvas.width = width;
         canvas.height = height;
@@ -107,7 +111,7 @@ export async function loadGame(bytes, canvas) {
       menuHover?.frame(pixels, width, height, stride);
     },
     onAudio(samples) {
-      if (audio?.state !== 'running' || output.gain.value === 0 || samples.length === 0) return;
+      if (preparingRestore || audio?.state !== 'running' || output.gain.value === 0 || samples.length === 0) return;
       const now = audio.currentTime;
       if (audioTime > now + 0.1) return;
       if (audioTime < now) audioTime = now + 0.025;
@@ -143,6 +147,7 @@ export async function loadGame(bytes, canvas) {
     frame(masks) {
       core.HEAPU8.set(masks, maskPointer);
       core._goal3_frame(maskPointer);
+      if (t343 && bootFrames < T343_BOOT_FRAMES) bootFrames++;
     },
     hash: () => core._goal3_ram_hash() >>> 0,
     acceptsStateSize,
@@ -156,6 +161,20 @@ export async function loadGame(bytes, canvas) {
       const state = core.HEAPU8.subarray(statePointer, statePointer + stateSize);
       if (t343) {
         if (!decodeState(bytes, state, bitmapBytes)) return false;
+        // T343 initializes emulator state during its power-on sequence. A fresh
+        // instance needs that initialization before applying a checkpoint.
+        if (bootFrames < T343_BOOT_FRAMES) {
+          preparingRestore = true;
+          try {
+            core.HEAPU8.fill(0, maskPointer, maskPointer + PORTS);
+            while (bootFrames < T343_BOOT_FRAMES) {
+              core._goal3_frame(maskPointer);
+              bootFrames++;
+            }
+          } finally {
+            preparingRestore = false;
+          }
+        }
       } else {
         state.set(bytes);
       }
