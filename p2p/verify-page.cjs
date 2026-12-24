@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const {createHash} = require('node:crypto');
 const site = 'https://goal3.uplay2.ru/';
 
 async function get(path) {
@@ -15,9 +16,12 @@ async function get(path) {
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       const html = await (await get('')).text();
-      assert.match(html, /wss:\/\/goal3-api\.uplay2\.ru\/p2p\/ws/);
+      assert.match(html, /wss:\/\/goal3-api\.uplay2\.ru\/p2p-t343\/ws/);
       const script = html.match(/src="(assets\/[a-f0-9]{16}\/client\.mjs)"/)?.[1];
-      assert.ok(script, 'Missing content-addressed browser entry point');
+      assert.equal(script, 'assets/2ce04975159889ef/client.mjs');
+      assert.match(html, /<title>Goal 3 Online<\/title>/);
+      assert.match(html, /<h1>Goal 3 <em>Online<\/em><\/h1>/);
+      assert.match(html, /style-fit-de142210\.css/);
       assert.match(html, /class="keyboard-guide"/);
       assert.match(html, /<a class="home-guide" href="\/guide\/">Справочник игрока<\/a>/);
       const guide = await get('guide/');
@@ -40,7 +44,24 @@ async function get(path) {
       assert.match(wasm.headers.get('content-type'), /application\/wasm/);
       const bytes = Buffer.from(await wasm.arrayBuffer());
       assert.equal(bytes.subarray(0, 4).toString('hex'), '0061736d');
-      console.log('Game page, browser client and WebAssembly served over HTTPS.');
+      const files = ["Authors","Copying","bridge.c","build.sh","checkpoint.mjs","client.mjs","fceumm-mod-source.tar.gz","game-core.mjs","goal3-core.mjs","goal3-core.wasm","keyboard-settings.mjs","menu-hover.mjs","peer-room.mjs","style-fit-de142210.css","style.css"];
+      const digest = createHash('sha256');
+      for (const name of files) {
+        const response = await get('assets/2ce04975159889ef/' + name);
+        digest.update(Buffer.from(await response.arrayBuffer()));
+      }
+      assert.equal(digest.digest('hex'), '94885663ac06869bc5c9ca4db92522933b470622d9a15b9ba709c20358bb27a0', 'Published T343 assets differ from tested release');
+      const game = await (await get('assets/2ce04975159889ef/game-core.mjs')).text();
+      const rom = game.match(/const ROM_SHA256 = '([a-f0-9]{64})';/)?.[1];
+      assert.ok(rom, 'Missing T343 ROM fingerprint');
+      const preflight = await fetch('https://goal3-api.uplay2.ru/p2p-t343/rom/' + rom, {
+        method: 'OPTIONS',
+        headers: {Origin: 'https://goal3.uplay2.ru', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization'},
+        signal: AbortSignal.timeout(12000)
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://goal3.uplay2.ru');
+      console.log('Game page, guide, exact T343 Wide assets and ROM authorization preflight verified over HTTPS.');
       return;
     } catch (failure) {
       error = failure;
