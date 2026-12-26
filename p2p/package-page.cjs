@@ -3,6 +3,7 @@ const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const {decorateWinter} = require('./winter-theme.cjs');
+const {decorateMatchFrame} = require('./match-frame.cjs');
 
 const source = path.resolve(process.argv[2] || '_p2p');
 const output = path.resolve(process.argv[3] || '_site');
@@ -96,7 +97,7 @@ async function promoteT343() {
   for (let i = 0; i < t343Files.length; i++) {
     fs.writeFileSync(path.join(output, t343AssetDir, t343Files[i]), files[i]);
   }
-  fs.writeFileSync(path.join(output, 'index.html'), decorateWinter(html));
+  fs.writeFileSync(path.join(output, 'index.html'), decorateMatchFrame(decorateWinter(html)));
   console.log('Promoted verified T343 Wide release: ' + t343AssetDir);
 }
 
