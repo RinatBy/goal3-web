@@ -2,6 +2,7 @@
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const {decorateWinter} = require('./winter-theme.cjs');
 
 const source = path.resolve(process.argv[2] || '_p2p');
 const output = path.resolve(process.argv[3] || '_site');
@@ -24,7 +25,7 @@ const html = fs.readFileSync(path.join(source, 'index.html'), 'utf8')
 fs.writeFileSync(path.join(output, 'index.html'), html);
 // The canonical guide is a clean directory URL; keep old links working.
 fs.mkdirSync(path.join(output, 'guide'), {recursive: true});
-fs.copyFileSync(path.join(source, 'guide.html'), path.join(output, 'guide', 'index.html'));
+fs.writeFileSync(path.join(output, 'guide', 'index.html'), decorateWinter(fs.readFileSync(path.join(source, 'guide.html'), 'utf8')));
 fs.writeFileSync(path.join(output, 'guide.html'), "<!doctype html>\n<html lang=\"ru\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>Справочник игрока — Goal 3 Online</title>\n  <link rel=\"canonical\" href=\"https://goal3.uplay2.ru/guide/\">\n  <script>location.replace('/guide/' + location.search + location.hash);</script>\n  <noscript><meta http-equiv=\"refresh\" content=\"0;url=/guide/\"></noscript>\n</head>\n<body><p>Справочник перенесён: <a href=\"/guide/\">открыть страницу</a>.</p></body>\n</html>\n");
 fs.writeFileSync(path.join(output, '.nojekyll'), '');
 fs.writeFileSync(path.join(output, 'CNAME'), 'goal3.uplay2.ru\n');
@@ -95,7 +96,7 @@ async function promoteT343() {
   for (let i = 0; i < t343Files.length; i++) {
     fs.writeFileSync(path.join(output, t343AssetDir, t343Files[i]), files[i]);
   }
-  fs.writeFileSync(path.join(output, 'index.html'), html);
+  fs.writeFileSync(path.join(output, 'index.html'), decorateWinter(html));
   console.log('Promoted verified T343 Wide release: ' + t343AssetDir);
 }
 
