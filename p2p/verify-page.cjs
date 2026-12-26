@@ -30,6 +30,10 @@ function verifyWinter(html) {
     try {
       const html = await (await get('')).text();
       verifyWinter(html);
+      assert.match(html, /<style id="match-frame-css">/);
+      assert.match(html, /#match:not\(:fullscreen\) \.screen \{\s*background: transparent;/);
+      assert.match(html, /<script id="match-frame-layout">/);
+      assert.match(html, /--match-frame-width/);
       assert.match(html, /wss:\/\/goal3-api\.uplay2\.ru\/p2p-t343\/ws/);
       const script = html.match(/src="(assets\/[a-f0-9]{16}\/client\.mjs)"/)?.[1];
       assert.equal(script, 'assets/2ce04975159889ef/client.mjs');
