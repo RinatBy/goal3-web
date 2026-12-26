@@ -11,11 +11,25 @@ async function get(path) {
   return response;
 }
 
+function verifyWinter(html) {
+  assert.match(html, /<style id="ny-weather-css">/);
+  const overlay = html.match(/<div class="ny-weather" aria-hidden="true" inert>/);
+  assert.ok(overlay && overlay.index < html.indexOf('<main'), 'Seasonal decoration must precede the interface');
+  assert.match(html, /\.ny-weather \{[^}]*pointer-events:none[^}]*z-index:0/);
+  assert.match(html, /body > main \{position:relative;z-index:1\}/);
+  assert.equal((html.match(/class="ny-flake"/g) || []).length, 54);
+  assert.equal((html.match(/class="ny-swag"/g) || []).length, 5);
+  assert.equal((html.match(/class="ny-bulb(?: ny-twinkle)?"/g) || []).length, 44);
+  assert.equal((html.match(/class="ny-bulb ny-twinkle"/g) || []).length, 10);
+  assert.match(html, /calc\(var\(--pulse\) \* \.315\)/);
+}
+
 (async () => {
   let error;
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       const html = await (await get('')).text();
+      verifyWinter(html);
       assert.match(html, /wss:\/\/goal3-api\.uplay2\.ru\/p2p-t343\/ws/);
       const script = html.match(/src="(assets\/[a-f0-9]{16}\/client\.mjs)"/)?.[1];
       assert.equal(script, 'assets/2ce04975159889ef/client.mjs');
@@ -27,6 +41,7 @@ async function get(path) {
       const guide = await get('guide/');
       assert.match(guide.headers.get('content-type'), /text\/html/);
       const guideHtml = await guide.text();
+      verifyWinter(guideHtml);
       assert.match(guideHtml, /<title>Goal 3 Online — Справочник игрока<\/title>/);
       assert.match(guideHtml, /<link rel="canonical" href="https:\/\/goal3\.uplay2\.ru\/guide\/">/);
       assert.match(guideHtml, /<a class="back" href="\/">Вернуться в игру<\/a>/);
